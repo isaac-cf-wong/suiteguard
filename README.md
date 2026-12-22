@@ -70,7 +70,7 @@ Then add a workflow, `.github/workflows/suiteguard.yml`:
 
 ```yaml
 name: suiteguard
-on:
+on: # zizmor: ignore[dangerous-triggers] -- read-only token, no secrets, no cache
     pull_request_target:
         branches: [main]
 
@@ -122,7 +122,9 @@ Once the workflow is on the main branch, make its jobs required there:
 
 Do not add secrets, a write token or a cache to that workflow:
 `pull_request_target` runs the pull request's code in the base repository's
-context.
+context. The workflow's `zizmor: ignore` comment accepts that trigger for the
+[zizmor](https://docs.zizmor.sh/) linter, and is justified only while this
+holds.
 
 ## Declare a change to the checks
 
