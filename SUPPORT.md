@@ -9,9 +9,9 @@ some ways to get support:
 
 If you're experiencing a problem or have a question about how to use
 `suiteguard`, please open a
-[GitHub Discussion](https://github.com/isaac-cf-wong/suiteguard/discussions)
-or [Issue](https://github.com/isaac-cf-wong/suiteguard/issues),
-depending on the nature of your question.
+[GitHub Discussion](https://github.com/isaac-cf-wong/suiteguard/discussions) or
+[Issue](https://github.com/isaac-cf-wong/suiteguard/issues), depending on the
+nature of your question.
 
 - Use **Discussions** for general questions, ideas, or usage help.
 - Use **Issues** for reporting bugs or requesting new features.
@@ -19,8 +19,7 @@ depending on the nature of your question.
 ## 🐛 Found a Bug
 
 Please check if your issue has already been reported. If not, create a
-[new issue](https://github.com/isaac-cf-wong/suiteguard/issues/new/choose)
-with:
+[new issue](https://github.com/isaac-cf-wong/suiteguard/issues/new/choose) with:
 
 - A clear and descriptive title.
 - Steps to reproduce the problem.

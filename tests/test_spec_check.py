@@ -1,4 +1,4 @@
-"""Tests for scripts/spec_check.py, which requires every weakening of the checks to be declared."""
+"""Tests for the spec check, which requires every weakening of the checks to be declared."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import spec_check
+
+from suiteguard import spec_check
 
 TEST_FILE = """\
 import numpy as np
@@ -46,6 +47,9 @@ line-length = 120
 
 [tool.coverage.report]
 fail_under = 90
+
+[tool.suiteguard.spec]
+checkers = ["scripts/spec_check.py", "scripts/base_tests.py", "scripts/coverage_ratchet.py"]
 
 [dependency-groups]
 dev = ["pytest>=9", "h5py>=3.16; python_version < '3.15'"]
@@ -91,7 +95,7 @@ def trees(tmp_path: Path) -> tuple[Path, Path]:
 
 def _items(trees: tuple[Path, Path]) -> list[str]:
     base, head = trees
-    return spec_check.find_items(base, head, spec_check.load_config({}))
+    return spec_check.find_items(base, head, spec_check.load_config(tomllib.loads(PYPROJECT)))
 
 
 def _edit(trees: tuple[Path, Path], relative: str, old: str, new: str) -> None:
@@ -2512,7 +2516,7 @@ def test_names_that_lead_to_each_other_along_many_paths_are_judged_quickly(
     """
     steps = "".join(step.format(n=n, before=n - 1) for n in range(1, 41))
     _edit(trees, "tests/test_grid.py", "class TestSplit:", f"{first}{steps}{use.format(n=40)}\n\nclass TestSplit:")
-    command = [sys.executable, spec_check.__file__, "--base", str(trees[0]), "--head", str(trees[1])]
+    command = [sys.executable, "-m", "suiteguard", "spec", "--base", str(trees[0]), "--head", str(trees[1])]
     result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)  # noqa: S603
     assert [line for line in result.stdout.splitlines() if line.startswith("item:")] == items
 
@@ -2784,7 +2788,7 @@ def test_a_code_removed_from_a_suppression_comment_is_not_an_item(trees: tuple[P
     assert _items(trees) == []
 
 
-RATCHET = '\n[tool.coverage-ratchet]\nbaseline = "tests/coverage_baseline.json"\nfloor = 95.0\n'
+RATCHET = '\n[tool.suiteguard.coverage]\nbaseline = "tests/coverage_baseline.json"\nfloor = 95.0\n'
 BASELINE = '{"src/pkg/__init__.py": {"branches": 100.0, "lines": 97.5}}\n'
 
 
@@ -2964,7 +2968,7 @@ def test_a_changed_ratchet_setting_is_an_item(trees: tuple[Path, Path]) -> None:
     _write(base, "pyproject.toml", PYPROJECT + RATCHET)
     _write(head, "pyproject.toml", PYPROJECT + RATCHET.replace("95.0", "50.0"))
     config = spec_check.load_config(tomllib.loads(PYPROJECT + RATCHET))
-    assert spec_check.find_items(base, head, config) == ["setting-changed: pyproject.toml [tool.coverage-ratchet]"]
+    assert spec_check.find_items(base, head, config) == ["setting-changed: pyproject.toml [tool.suiteguard.coverage]"]
 
 
 CHECKER = """\
@@ -3310,11 +3314,11 @@ def test_read_record_rejects_a_malformed_record(tmp_path: Path, text: str, messa
 def test_load_config_validates_the_table() -> None:
     """Load config validates the table."""
     assert spec_check.load_config({})["record"] == "tests/spec_changes.toml"
-    assert spec_check.load_config({"tool": {"spec-check": {"src": ["lib"]}}})["src"] == ["lib"]
+    assert spec_check.load_config({"tool": {"suiteguard": {"spec": {"src": ["lib"]}}}})["src"] == ["lib"]
     with pytest.raises(spec_check.UsageError, match="unknown"):
-        spec_check.load_config({"tool": {"spec-check": {"source": ["lib"]}}})
+        spec_check.load_config({"tool": {"suiteguard": {"spec": {"source": ["lib"]}}}})
     with pytest.raises(spec_check.UsageError, match="list of strings"):
-        spec_check.load_config({"tool": {"spec-check": {"src": "lib"}}})
+        spec_check.load_config({"tool": {"suiteguard": {"spec": {"src": "lib"}}}})
 
 
 def test_main_end_to_end(trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -3375,7 +3379,7 @@ def test_links_the_check_does_not_read_or_that_stay_inside_are_allowed(trees: tu
 def test_the_documented_configuration_is_valid_toml() -> None:
     """The configuration example in the script's documentation parses and loads."""
     doc = spec_check.__doc__ or ""
-    start = doc.index("[tool.spec-check]")
+    start = doc.index("[tool.suiteguard.spec]")
     block = doc[start : doc.index("\n\n", start)]
     table = tomllib.loads("\n".join(line.strip() for line in block.splitlines()))
     assert spec_check.load_config(table)["record"] == "tests/spec_changes.toml"

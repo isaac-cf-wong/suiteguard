@@ -1,7 +1,7 @@
 """Hold each source file's line and branch coverage at a committed baseline.
 
 The baseline (``tests/coverage_baseline.json``) records, per source file, the percentage of its
-lines and of its branches that the tests cover, rounded down to 0.01 %. This script measures the
+lines and of its branches that the tests cover, rounded down to 0.01 %. This check measures the
 coverage of a pull request's own tests on its own code and compares it with the baseline the pull
 request carries. The check passes only if
 
@@ -14,32 +14,31 @@ request carries. The check passes only if
 * a file the base branch's baseline does not have reaches the floor, ``floor`` per cent of its
   lines and of its branches.
 
-Lowering an entry of the baseline is a weakening of the checks: ``scripts/spec_check.py`` reports it
-as ``coverage-lowered: <file>``, so it has to be declared in the spec-change record, in a pull
+Lowering an entry of the baseline is a weakening of the checks: the spec check reports it as ``coverage-lowered: <file>``, so it has to be declared in the spec-change record, in a pull
 request that changes no code.
 
 The tests are the pull request's own, so a deleted test lowers the coverage it gave. They run with
-the base branch's pytest settings, coverage settings and plugins (as in ``scripts/base_tests.py``),
+the base branch's pytest settings, coverage settings and plugins (as in :mod:`suiteguard.base_tests`),
 and any coverage data file the pull request carries is removed first. What the check does not guard
-against is test code that tampers with its own measurement: it runs as the same user as this script
+against is test code that tampers with its own measurement: it runs as the same user as this check
 and could, for example, write a coverage report of its own. Nor does it measure code moved out of the
 measured source directories, or code the base branch's coverage settings exclude (``exclude_also``).
 A source file renamed or moved within them is a new file here, held only to the floor; the spec
 check reports one whose baseline entry is lower than that of the file it replaced.
 
-The script uses the standard library only. Configuration, read from the base branch's
-``pyproject.toml``:
+The tests must run with pytest-cov, named among the plugins of ``[tool.suiteguard.base-tests]``, and
+``uv`` must be installed. Configuration, read from the base branch's ``pyproject.toml``:
 
 .. code-block:: toml
 
-    [tool.coverage-ratchet]
+    [tool.suiteguard.coverage]
     baseline = "tests/coverage_baseline.json"  # the committed baseline
     floor = 95.0  # minimum line and branch coverage, in per cent, of a new file
 
 Usage::
 
-    python scripts/coverage_ratchet.py check --base <base checkout> --head <checkout under test> --work <new dir>
-    python scripts/coverage_ratchet.py update [--root <checkout>]
+    suiteguard coverage check --base <base checkout> --head <checkout under test> --work <new dir>
+    suiteguard coverage update [--root <checkout>]
 
 ``update`` measures a checkout the same way and writes its baseline.
 """
@@ -54,7 +53,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import base_tests
+from suiteguard import base_tests
 
 #: The two kinds of coverage the baseline records per file.
 KINDS = ("lines", "branches")
@@ -71,17 +70,17 @@ class UsageError(Exception):
 
 
 def load_config(pyproject: dict) -> dict:
-    """The ``[tool.coverage-ratchet]`` table, validated."""
-    table = pyproject.get("tool", {}).get("coverage-ratchet")
+    """The ``[tool.suiteguard.coverage]`` table, validated."""
+    table = pyproject.get("tool", {}).get("suiteguard", {}).get("coverage")
     if not isinstance(table, dict):
-        raise UsageError("pyproject.toml has no [tool.coverage-ratchet] table")
+        raise UsageError("pyproject.toml has no [tool.suiteguard.coverage] table")
     if set(table) != {"baseline", "floor"}:
-        raise UsageError("[tool.coverage-ratchet] must have exactly the keys 'baseline' and 'floor'")
+        raise UsageError("[tool.suiteguard.coverage] must have exactly the keys 'baseline' and 'floor'")
     if not isinstance(table["baseline"], str) or not table["baseline"]:
-        raise UsageError("[tool.coverage-ratchet] baseline must be a path")
+        raise UsageError("[tool.suiteguard.coverage] baseline must be a path")
     floor = table["floor"]
     if isinstance(floor, bool) or not isinstance(floor, int | float) or not 0 <= floor <= 100:  # noqa: PLR2004
-        raise UsageError("[tool.coverage-ratchet] floor must be a number from 0 to 100")
+        raise UsageError("[tool.suiteguard.coverage] floor must be a number from 0 to 100")
     return {"baseline": table["baseline"], "floor": float(floor)}
 
 
@@ -112,7 +111,7 @@ def read_baseline(path: Path) -> dict[str, dict[str, float]]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
-        raise UsageError(f"{path.name} does not exist; create it with 'coverage_ratchet.py update'") from exc
+        raise UsageError(f"{path.name} does not exist; create it with 'suiteguard coverage update'") from exc
     except json.JSONDecodeError as exc:
         raise UsageError(f"{path.name} is not valid JSON: {exc.msg} (line {exc.lineno})") from exc
     if not isinstance(document, dict):
@@ -244,7 +243,7 @@ def update(root: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="suiteguard coverage", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("check", help="judge a checkout against the baseline")
     checking.add_argument("--base", type=Path, required=True, help="checkout of the base branch")
@@ -260,7 +259,3 @@ def main(argv: list[str] | None = None) -> int:
     except (UsageError, FileExistsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())

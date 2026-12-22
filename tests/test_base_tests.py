@@ -1,11 +1,12 @@
-"""Tests for scripts/base_tests.py, which judges a pull request's code with the base branch's tests."""
+"""Tests for the base-tests check, which judges a pull request's code with the base branch's tests."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import base_tests
 import pytest
+
+from suiteguard import base_tests
 
 
 def _write(root: Path, relative: str, text: str = "") -> None:
@@ -99,14 +100,14 @@ def test_assemble_refuses_an_existing_work_directory(trees: tuple[Path, Path, Pa
 def test_load_config_defaults_and_validation() -> None:
     """The table is optional, but a typo or a wrong type is an error rather than ignored."""
     assert base_tests.load_config({})["protected"] == ["tests"]
-    config = base_tests.load_config({"tool": {"base-tests": {"plugins": ["pytest_cov"]}}})
+    config = base_tests.load_config({"tool": {"suiteguard": {"base-tests": {"plugins": ["pytest_cov"]}}}})
     assert config["plugins"] == ["pytest_cov"]
     with pytest.raises(ValueError, match="unknown"):
-        base_tests.load_config({"tool": {"base-tests": {"protect": ["tests"]}}})
+        base_tests.load_config({"tool": {"suiteguard": {"base-tests": {"protect": ["tests"]}}}})
     with pytest.raises(ValueError, match="list of strings"):
-        base_tests.load_config({"tool": {"base-tests": {"plugins": "pytest_cov"}}})
+        base_tests.load_config({"tool": {"suiteguard": {"base-tests": {"plugins": "pytest_cov"}}}})
     with pytest.raises(ValueError, match="at least one"):
-        base_tests.load_config({"tool": {"base-tests": {"protected": []}}})
+        base_tests.load_config({"tool": {"suiteguard": {"base-tests": {"protected": []}}}})
 
 
 def test_render_ini_matches_the_toml_table() -> None:

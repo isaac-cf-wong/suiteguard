@@ -1,6 +1,6 @@
 """Run the base branch's tests against a pull request's code.
 
-A pull request can change its own tests. This script judges the pull request's code with the tests
+A pull request can change its own tests. This check judges the pull request's code with the tests
 as they are on the base branch instead, so a regression fails here whatever the pull request did to
 its tests. It builds a work tree from the code under test (normally the pull request merged into
 the base branch) and replaces every protected directory with the base branch's
@@ -11,7 +11,7 @@ apply to the base tests too.
 
 The base branch's tests also run against the base branch's own code, as a reference. pytest is
 configured from the base branch's ``[tool.pytest.ini_options]`` in both runs, and plugin autoloading
-is switched off, so only the plugins named in the base branch's ``[tool.base-tests]`` table load.
+is switched off, so only the plugins named in the base branch's ``[tool.suiteguard.base-tests]`` table load.
 The check passes only if pytest exits 0 against the code under test, no test fails or errors there,
 and every test that passes in the reference run also passes against the code under test: one that
 is skipped, deselected or never collected there fails the check, however that came about. A run
@@ -20,13 +20,14 @@ report is read, and its outcomes kept in memory, before any code under test runs
 code under test does can change what it is compared with.
 
 What the check does not guard against is code under test that tampers with its own test run or
-with this script: it runs as the same user as this script, so it could, for example, write a JUnit
-report of its own and end the process, or signal or alter this script's process.
+with this check: it runs as the same user, so it could, for example, write a JUnit report of its own
+and end the process, or signal or alter this process.
 
-The script uses the standard library only, because it runs before the work tree's environment
-exists. Configuration, read from the base branch's ``pyproject.toml``::
+pytest settings are read from ``[tool.pytest.ini_options]`` only, not from ``pytest.ini``, ``tox.ini``,
+``setup.cfg`` or pytest 9's ``[tool.pytest]``. The trees are built and run with ``uv``, which must be
+installed. Configuration, read from the base branch's ``pyproject.toml``::
 
-    [tool.base-tests]
+    [tool.suiteguard.base-tests]
     protected = ["tests"]                 # directories replaced by the base copy
     plugins = ["pytest_cov", "pytest_mock"]  # pytest plugins to load explicitly
     sync-args = ["--group", "dev"]        # extra arguments to `uv sync`
@@ -34,7 +35,7 @@ exists. Configuration, read from the base branch's ``pyproject.toml``::
 
 Usage::
 
-    python scripts/base_tests.py --base <base checkout> --head <checkout under test> --work <new dir>
+    suiteguard base-tests --base <base checkout> --head <checkout under test> --work <new dir>
 
 The work directory receives two trees, ``reference`` (the base branch) and ``candidate`` (the code
 under test), each with its own environment and JUnit report.
@@ -76,18 +77,18 @@ def read_pyproject(root: Path) -> dict:
 
 
 def load_config(pyproject: dict) -> dict[str, list[str]]:
-    """Merge the ``[tool.base-tests]`` table over the defaults, rejecting unknown keys."""
-    table = pyproject.get("tool", {}).get("base-tests", {})
+    """Merge the ``[tool.suiteguard.base-tests]`` table over the defaults, rejecting unknown keys."""
+    table = pyproject.get("tool", {}).get("suiteguard", {}).get("base-tests", {})
     unknown = set(table) - set(DEFAULT_CONFIG)
     if unknown:
-        raise ValueError(f"unknown [tool.base-tests] keys: {sorted(unknown)}")
+        raise ValueError(f"unknown [tool.suiteguard.base-tests] keys: {sorted(unknown)}")
     config = {key: list(value) for key, value in DEFAULT_CONFIG.items()}
     for key, value in table.items():
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            raise ValueError(f"[tool.base-tests] {key} must be a list of strings")
+            raise ValueError(f"[tool.suiteguard.base-tests] {key} must be a list of strings")
         config[key] = list(value)
     if not config["protected"]:
-        raise ValueError("[tool.base-tests] protected must name at least one directory")
+        raise ValueError("[tool.suiteguard.base-tests] protected must name at least one directory")
     return config
 
 
@@ -329,7 +330,7 @@ def run(base: Path, head: Path, work: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="suiteguard base-tests", description=__doc__.splitlines()[0])
     parser.add_argument("--base", type=Path, required=True, help="checkout of the base branch")
     parser.add_argument("--head", type=Path, required=True, help="checkout of the code under test")
     parser.add_argument("--work", type=Path, required=True, help="directory to build (must not exist)")
@@ -339,7 +340,3 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, FileExistsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())

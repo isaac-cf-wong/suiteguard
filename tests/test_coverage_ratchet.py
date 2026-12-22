@@ -1,13 +1,13 @@
-"""Tests for scripts/coverage_ratchet.py, which holds each source file's coverage at its baseline."""
+"""Tests for the coverage check, which holds each source file's coverage at its baseline."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import base_tests
-import coverage_ratchet
 import pytest
+
+from suiteguard import base_tests, coverage_ratchet
 
 PYPROJECT = """\
 [tool.pytest.ini_options]
@@ -16,7 +16,7 @@ addopts = "--cov src"
 [tool.coverage.run]
 branch = true
 
-[tool.coverage-ratchet]
+[tool.suiteguard.coverage]
 baseline = "tests/coverage_baseline.json"
 floor = 95.0
 """
@@ -43,7 +43,7 @@ def _entry(lines: float, branches: float = 100.0) -> dict[str, float]:
 def test_load_config_reads_and_validates_the_table() -> None:
     """The table needs exactly a baseline path and a floor from 0 to 100."""
     table = {"baseline": "tests/b.json", "floor": 90}
-    assert coverage_ratchet.load_config({"tool": {"coverage-ratchet": table}}) == {
+    assert coverage_ratchet.load_config({"tool": {"suiteguard": {"coverage": table}}}) == {
         "baseline": "tests/b.json",
         "floor": 90.0,
     }
@@ -56,8 +56,8 @@ def test_load_config_reads_and_validates_the_table() -> None:
         {**table, "baseline": ""},
     ):
         with pytest.raises(coverage_ratchet.UsageError):
-            coverage_ratchet.load_config({"tool": {"coverage-ratchet": bad}})
-    with pytest.raises(coverage_ratchet.UsageError, match=r"no \[tool.coverage-ratchet\]"):
+            coverage_ratchet.load_config({"tool": {"suiteguard": {"coverage": bad}}})
+    with pytest.raises(coverage_ratchet.UsageError, match=r"no \[tool.suiteguard.coverage\]"):
         coverage_ratchet.load_config({})
 
 

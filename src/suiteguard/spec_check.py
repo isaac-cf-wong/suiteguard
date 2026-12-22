@@ -2,7 +2,7 @@
 
 Tests and check settings pin down behaviour. A pull request can loosen that pin: delete a test or an
 assertion, skip a test, widen a tolerance, add a suppression comment, relax a checker setting or drop
-a test dependency. This script compares the base branch with the code under test and lists each such
+a test dependency. This check compares the base branch with the code under test and lists each such
 change as an item, for example ``assert-removed: tests/test_grid.py::test_split``. The check passes
 only if
 
@@ -158,8 +158,8 @@ Items, by kind:
     ``# noqa: E501,F401``) is an item, and so is a comment that names no code, since it suppresses
     every rule; narrowing such a comment to named codes is therefore reported too.
 ``coverage-lowered: <file>``
-    An entry of the coverage baseline named by ``[tool.coverage-ratchet]`` (see
-    ``scripts/coverage_ratchet.py``) was lowered, or removed while its source file remains. A value
+    An entry of the coverage baseline named by ``[tool.suiteguard.coverage]``
+    (see :mod:`suiteguard.coverage_ratchet`) was lowered, or removed while its source file remains. A value
     that is not a finite number counts as lowered unless it is unchanged.
 ``coverage-lowered: <old file> -> <new file>``
     A source file was renamed or moved, and the new file's baseline entry is lower than the old
@@ -171,18 +171,20 @@ Items, by kind:
     half the old one, or merged into one more than twice its size, is not followed. Only files
     inside the checkouts are read.
 ``checker-changed: <file>``
-    A check script named by ``checkers`` (this script, the coverage ratchet, ...), or a module
-    beside it that it imports (followed in turn, with the packages it is in; a package shadows a
+    A check script of the project's own, named by ``checkers``, or a module beside it that it imports (followed in turn, with the packages it is in; a package shadows a
     module of the same name), changed or was removed. Only ``import`` statements are followed, not
     ``importlib`` or ``exec``. Python files are compared by syntax tree, so comments and formatting do not count; a
-    script the base branch does not have yet can be added. A pull request is always judged by the
-    base branch's copy of this script, so the item is what keeps a change to it from altering the
-    checks of later pull requests unannounced.
+    script the base branch does not have yet can be added.
 ``setting-changed: pyproject.toml [<table>]``
     A checker table present on the base branch (pytest, coverage, ruff, ...) changed or was removed.
+    The settings of suiteguard itself are always watched, whatever ``settings`` lists. Among them is
+    ``version``, the version that judges pull requests: a pull request is judged by the version the
+    base branch names, and the item keeps a change of it from altering the checks of later pull
+    requests unannounced.
 ``setting-changed: <file>``
     A watched configuration file, such as the pre-commit configuration or a workflow, changed or was
-    removed. Version pins (``rev:`` lines, the commit an action is pinned to) are ignored.
+    removed. Version pins (``rev:`` lines, the commit an action is pinned to) are ignored, except
+    the commit that suiteguard's own reusable workflow is pinned to.
 ``dependency-removed: <group> <package>``
     A dependency group or optional extra lost a package, which can make the tests that need it skip.
 ``dependency-narrowed: <group> <package>``
@@ -191,18 +193,18 @@ Items, by kind:
     entries on the base branch are not all kept. Removing a marker, or adding an entry, is not an item.
     Markers are compared as written inside their quoted values, ignoring spacing and quotes outside them.
 
-The script reads its settings from the base branch's ``pyproject.toml``, so a pull request cannot
+The check reads its settings from the base branch's ``pyproject.toml``, so a pull request cannot
 change how it is judged:
 
 .. code-block:: toml
 
-    [tool.spec-check]
+    [tool.suiteguard.spec]
     src = ["src"]  # code: a pull request with items must not change it
     tests = ["tests"]  # tests scanned for removed tests, assertions, skips, tolerances
     record = "tests/spec_changes.toml"  # the spec-change record
     settings = ["tool.pytest", "tool.coverage", "tool.ruff"]  # checker tables in pyproject.toml
     files = [".pre-commit-config.yaml", ".github/workflows/*.yml"]  # watched configuration files
-    checkers = ["scripts/spec_check.py"]  # check scripts, compared by syntax tree
+    checkers = ["scripts/check_units.py"]  # check scripts of the project, compared by syntax tree
     dependencies = ["dependency-groups", "project.optional-dependencies"]
 
 The record is a TOML file with one ``[[change]]`` table per declared item:
@@ -215,7 +217,7 @@ The record is a TOML file with one ``[[change]]`` table per declared item:
 
 Usage::
 
-    python scripts/spec_check.py --base <base checkout> --head <checkout under test>
+    suiteguard spec --base <base checkout> --head <checkout under test>
 
 It reads files only: nothing from either checkout is imported or run. A symbolic link in the
 checkout under test that points outside it is refused, so a file there cannot stand in for the
@@ -248,17 +250,23 @@ DEFAULT_CONFIG: dict[str, object] = {
     "settings": [
         "tool.pytest",
         "tool.coverage",
-        "tool.coverage-ratchet",
         "tool.ruff",
         "tool.pyright",
         "tool.mypy",
-        "tool.base-tests",
-        "tool.spec-check",
     ],
     "files": [".pre-commit-config.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml"],
-    "checkers": ["scripts/spec_check.py", "scripts/base_tests.py", "scripts/coverage_ratchet.py"],
+    "checkers": [],
     "dependencies": ["dependency-groups", "project.optional-dependencies"],
 }
+
+#: suiteguard's own settings, watched whatever ``settings`` lists: they decide how, and by which
+#: version, later pull requests are judged.
+_OWN_SETTINGS = (
+    "tool.suiteguard.version",
+    "tool.suiteguard.spec",
+    "tool.suiteguard.base-tests",
+    "tool.suiteguard.coverage",
+)
 
 _LIST_KEYS = ("src", "tests", "settings", "files", "checkers", "dependencies")
 
@@ -296,10 +304,11 @@ _SUPPRESSION = re.compile(
     re.IGNORECASE,
 )
 
-#: Version pins that tools update on their own; they do not change what a check does.
+#: Version pins that tools update on their own; they do not change what a check does. The commit of
+#: suiteguard's own workflow is not one of them, since it chooses how later pull requests are judged.
 _PINS = (
     (re.compile(r"^(\s*-?\s*rev:\s*).*$", re.MULTILINE), r"\1<pin>"),
-    (re.compile(r"(uses:\s*[^@\s]+@)[0-9a-f]{40}(\s*#.*)?$", re.MULTILINE), r"\1<pin>"),
+    (re.compile(r"(uses:\s*(?![^@\s]*/(?i:suiteguard)/)[^@\s]+@)[0-9a-f]{40}(\s*#.*)?$", re.MULTILINE), r"\1<pin>"),
 )
 
 
@@ -322,18 +331,18 @@ def read_toml(path: Path) -> dict:
 
 
 def load_config(pyproject: dict) -> dict:
-    """Merge the ``[tool.spec-check]`` table over the defaults, rejecting unknown keys."""
-    table = pyproject.get("tool", {}).get("spec-check", {})
+    """Merge the ``[tool.suiteguard.spec]`` table over the defaults, rejecting unknown keys."""
+    table = pyproject.get("tool", {}).get("suiteguard", {}).get("spec", {})
     unknown = set(table) - set(DEFAULT_CONFIG)
     if unknown:
-        raise UsageError(f"unknown [tool.spec-check] keys: {sorted(unknown)}")
+        raise UsageError(f"unknown [tool.suiteguard.spec] keys: {sorted(unknown)}")
     config = dict(DEFAULT_CONFIG)
     for key, value in table.items():
         if key in _LIST_KEYS:
             if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-                raise UsageError(f"[tool.spec-check] {key} must be a list of strings")
+                raise UsageError(f"[tool.suiteguard.spec] {key} must be a list of strings")
         elif not isinstance(value, str):
-            raise UsageError(f"[tool.spec-check] {key} must be a string")
+            raise UsageError(f"[tool.suiteguard.spec] {key} must be a string")
         config[key] = value
     config["coverage-baseline"] = coverage_baseline(pyproject)
     return config
@@ -2573,7 +2582,7 @@ def _suppression_items(base: Path, head: Path, directories: list[str]) -> set[st
 def _setting_items(base: Path, head: Path, config: dict) -> set[str]:
     items = set()
     base_pyproject, head_pyproject = read_toml(base / "pyproject.toml"), read_toml(head / "pyproject.toml")
-    for table in config["settings"]:
+    for table in dict.fromkeys([*config["settings"], *_OWN_SETTINGS]):
         before = _lookup(base_pyproject, table)
         if before is not None and _lookup(head_pyproject, table) != before:
             items.add(f"setting-changed: pyproject.toml [{table}]")
@@ -2670,8 +2679,8 @@ def _markers(requirements: object) -> dict[str, set[str]]:
 
 
 def coverage_baseline(pyproject: dict) -> str | None:
-    """The coverage baseline the base branch's ``[tool.coverage-ratchet]`` names, if any."""
-    path = _lookup(pyproject, "tool.coverage-ratchet.baseline")
+    """The coverage baseline the base branch's ``[tool.suiteguard.coverage]`` names, if any."""
+    path = _lookup(pyproject, "tool.suiteguard.coverage.baseline")
     return path if isinstance(path, str) and path else None
 
 
@@ -2888,7 +2897,7 @@ def run(base: Path, head: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="suiteguard spec", description=__doc__.splitlines()[0])
     parser.add_argument("--base", type=Path, required=True, help="checkout of the base branch")
     parser.add_argument("--head", type=Path, required=True, help="checkout of the code under test")
     args = parser.parse_args(argv)
@@ -2897,7 +2906,3 @@ def main(argv: list[str] | None = None) -> int:
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())

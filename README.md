@@ -5,3 +5,136 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 Keep a pull request from quietly weakening the tests that judge it.
+
+A test suite protects a project only while nobody loosens it, and the pull
+request that breaks something can also edit the test that would have caught it.
+suiteguard judges a pull request by the rules of its base branch, with three
+checks:
+
+- **`spec`** fails when the pull request weakens a test or a checker setting
+  without saying so, or does it together with a code change.
+- **`base-tests`** fails when a test that passes on the base branch fails, is
+  skipped or does not run against the pull request's code, whatever the pull
+  request did to that test.
+- **`coverage`** fails when a source file's line or branch coverage differs from
+  its committed baseline, or a new file is below the floor.
+
+It needs Python 3.11 or newer and has no dependencies of its own. `base-tests`
+and `coverage` run pytest in environments they build with
+[uv](https://docs.astral.sh/uv/), so the project needs a `uv.lock`; `coverage`
+also needs pytest-cov.
+
+## Set up
+
+Name the version that judges pull requests, and what each check needs to know,
+in `pyproject.toml`:
+
+```toml
+[tool.suiteguard]
+version = "0.1.0" # the version that judges pull requests
+
+[tool.suiteguard.spec]
+src = ["src"]
+tests = ["tests"]
+record = "tests/spec_changes.toml"
+
+[tool.suiteguard.base-tests]
+protected = ["tests"]        # taken from the base branch
+plugins = ["pytest_cov"]     # pytest plugins to load; none is loaded by itself
+sync-args = ["--group", "dev"] # passed to `uv sync`
+
+[tool.suiteguard.coverage]
+baseline = "tests/coverage_baseline.json"
+floor = 95.0 # per cent of lines and of branches a new file needs
+```
+
+Write the first coverage baseline and commit it:
+
+```shell
+uvx suiteguard@0.1.0 coverage update
+```
+
+Then add a workflow, `.github/workflows/suiteguard.yml`:
+
+```yaml
+name: suiteguard
+on:
+    pull_request_target:
+        branches: [main]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: suiteguard-${{ github.event.pull_request.number }}
+    cancel-in-progress: true
+
+jobs:
+    suiteguard:
+        uses: isaac-cf-wong/suiteguard/.github/workflows/check.yml@COMMIT # the full commit hash of a release
+        with:
+            python-version: '3.13' # the Python version your tests run on
+```
+
+Once it is on the main branch, make its jobs required there. To run only some of
+the checks, add `checks: '["spec"]'` under `with:`.
+
+### Why a pull request cannot choose its own judge
+
+- `pull_request_target` runs the workflow as it is on the base branch, so a pull
+  request that edits or deletes the workflow is still judged by the old one.
+- The workflow installs the version that the base branch's `pyproject.toml`
+  names, and the command refuses to run under any other.
+- A pull request that changes that version, any other `[tool.suiteguard]`
+  setting, or the commit the workflow is pinned to has weakened the checks as
+  far as `spec` is concerned, and must declare it. Version updates of other
+  tools are not reported.
+
+Do not add secrets, a write token or a cache to that workflow:
+`pull_request_target` runs the pull request's code in the base repository's
+context.
+
+## Declare a change to the checks
+
+To change behaviour that existing tests pin down, use two pull requests:
+
+1. One that changes no code: it loosens or removes the assertions, and adds an
+   entry to the record for each item `spec` reports.
+2. One that changes the code and adds tests for the new behaviour.
+
+An entry names the item exactly as the check prints it, with the reason:
+
+```toml
+[[change]]
+item = "assert-removed: tests/test_grid.py::test_split"
+reason = "The split no longer rounds; the new behaviour is pinned by test_split_floor."
+```
+
+Entries are only ever added.
+`python -c "import suiteguard.spec_check as s; print(s.__doc__)"` lists every
+kind of item, with what each does and does not follow.
+
+## Run the checks locally
+
+With the base branch checked out in `../base`, and `../work` not existing yet:
+
+```shell
+uvx suiteguard@0.1.0 spec --base ../base --head .
+uvx suiteguard@0.1.0 base-tests --base ../base --head . --work ../work
+uvx suiteguard@0.1.0 coverage check --base ../base --head . --work ../work
+```
+
+`coverage update` rewrites the baseline when coverage has risen.
+
+## Limits
+
+- `base-tests` and `coverage` run the pull request's code as the same user as
+  the check. They catch regressions and weakened tests, not code written to
+  tamper with its own test run.
+- pytest is configured from `[tool.pytest.ini_options]` alone. Settings in
+  `pytest.ini`, `tox.ini`, `setup.cfg` or pytest 9's `[tool.pytest]` are not
+  used.
+- `spec` watches the checker tables in `pyproject.toml`, not configuration files
+  that a checker reads in their place, such as `ruff.toml` or
+  `pyrightconfig.json`. List those under `files` in `[tool.suiteguard.spec]`. A
+  file that does not exist yet on the base branch is not reported.

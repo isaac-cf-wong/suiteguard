@@ -1,6 +1,7 @@
 cff-version: 1.2.0
 title:
-    'suiteguard: Keep a pull request from quietly weakening the tests that judge it'
+    'suiteguard: Keep a pull request from quietly weakening the tests that judge
+    it'
 license: 'BSD'
 type: software
 authors:
