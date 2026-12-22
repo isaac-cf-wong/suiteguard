@@ -3,22 +3,26 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
-name = "python_package_template"
+name = "suiteguard"
 authors = [{ name = "Isaac C. F. Wong" }]
-description = "A GitHub template repository for a Python package"
+description = "Keep a pull request from quietly weakening the tests that judge it"
 readme = "README.md"
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: BSD License",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
+  "Topic :: Software Development :: Testing",
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dynamic = ["version"]
-dependencies = ["typer>=0.26.8"]
+# None, on purpose: the checks run before the environment of the project they judge exists.
+dependencies = []
 
 [dependency-groups]
 dev = [
@@ -36,30 +40,20 @@ build = ["hatch>=1.18.2"]
 release = ["git-cliff>=2.14.2"]
 
 [project.scripts]
-python_package_template = "python_package_template.cli.main:app"
+suiteguard = "suiteguard.cli:main"
 
 [project.urls]
-Documentation = "https://isaac-cf-wong.github.io/python-package-template"
-Source = "https://github.com/isaac-cf-wong/python-package-template"
-Tracker = "https://github.com/isaac-cf-wong/python-package-template/issues"
-Home = "https://github.com/isaac-cf-wong/python-package-template"
-"Release Notes" = "https://github.com/isaac-cf-wong/python-package-template/releases"
-
-[tool.dependency-support-policy]
-# Rolling support floors (SPEC 0): runtime lower bounds are raised on a schedule
-# by the support_floor_update.yml workflow, not by Renovate. See renovate.json.
-policy = "spec0"
-groups = ["project"]
-lock = "minimal"
-# For packages with ecosystem siblings released in lockstep, exclude them here
-# and let Renovate keep them at latest, e.g.:
-# exclude = ["my-sibling-package"]
+Documentation = "https://isaac-cf-wong.github.io/suiteguard"
+Source = "https://github.com/isaac-cf-wong/suiteguard"
+Tracker = "https://github.com/isaac-cf-wong/suiteguard/issues"
+Home = "https://github.com/isaac-cf-wong/suiteguard"
+"Release Notes" = "https://github.com/isaac-cf-wong/suiteguard/releases"
 
 [tool.hatch.version]
 source = "vcs"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/python_package_template"]
+packages = ["src/suiteguard"]
 
 [tool.coverage.run]
 branch = true
@@ -113,7 +107,7 @@ commands =
 
 [tool.mutmut]
 # mutmut copies the project into `mutants/` and mutates the copy, so the working tree is untouched.
-source_paths = ["src/python_package_template"]
+source_paths = ["src/suiteguard"]
 # `tests/`, `pyproject.toml` and `uv.lock` are copied by default. `scripts/` is not, and
 # tests/test_release_version.py imports from it, so it has to come along or every mutant is judged
 # against a suite that errors for reasons unrelated to the mutation.
@@ -143,7 +137,7 @@ pytest_add_cli_args = [
 
 [tool.ruff]
 line-length = 120 # Matches Black's default
-target-version = "py313" # Align with CI (3.13–3.15) and requires-python (>=3.13)
+target-version = "py311" # Align with CI (3.11–3.15) and requires-python (>=3.11)
 lint.extend-select = [
   "E",
   "F",

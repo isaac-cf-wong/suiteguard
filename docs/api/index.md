@@ -1,19 +1,15 @@
 ---
-title: API Reference
-description: Complete reference for the python package template.
+title: The checks in detail
+description: What each check follows, what it does not, and how it is configured.
 icon: material/api
 ---
 
-This section documents the public API of the python package template.
+Each check is a module of the package. Its description is the full reference for
+what the check reports, what it does not follow, and which settings it reads.
 
-<!-- prettier-ignore-start -->
-
-!!!notes
-    The pages only serve for demonstration purposes.
-
-<!-- prettier-ignore-end -->
-
-## Main Sections
-
-- **[Hello World](hello_world)** – Hello world functions.
-- **[Utility](utils)** – Utility functions.
+- **[Spec check](spec_check.md)**: every weakening of the checks is declared, and
+  changes no code with it.
+- **[Base tests](base_tests.md)**: the base branch's tests pass against the pull
+  request's code.
+- **[Coverage](coverage_ratchet.md)**: each source file's coverage equals its
+  committed baseline.

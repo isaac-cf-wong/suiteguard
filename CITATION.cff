@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 title:
-    'python-package-template: A GitHub template repository for a Python package'
+    'suiteguard: Keep a pull request from quietly weakening the tests that judge it'
 license: 'BSD'
 type: software
 authors:
@@ -10,5 +10,6 @@ authors:
       orcid: 'https://orcid.org/0000-0003-2166-0027'
 keywords:
     - python
-    - github
-    - template
+    - testing
+    - continuous integration
+    - code review
