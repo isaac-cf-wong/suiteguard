@@ -1,0 +1,100 @@
+name: suiteguard
+description: Keep a pull request from quietly weakening the tests that judge it
+author: Isaac C. F. Wong
+branding:
+    icon: shield
+    color: green
+
+# Run it from a workflow on pull_request_target, one check per job (see README.md).
+#
+# That trigger runs the calling workflow as it is on the base branch, so a pull request cannot
+# change or remove the job that judges it, and the version of suiteguard is the one the base
+# branch's pyproject.toml names. The cost of the trigger is that pull request code runs in a context
+# that could hold secrets and a write token. The calling workflow has to make the token read-only;
+# this action references no secret, keeps checkout from persisting credentials, and restores and
+# saves no cache. The spec check only reads files: it installs, imports and runs nothing from the
+# pull request.
+inputs:
+    check:
+        description: The check to run, one of spec, base-tests and coverage
+        required: true
+    python-version:
+        description: The Python version the project's tests run on
+        default: '3.13'
+
+runs:
+    using: composite
+    steps:
+        # Without a pull request the checkouts below would both fall back to the branch the
+        # workflow runs on, and comparing it with itself always passes.
+        - name: Look for the pull request
+          shell: bash
+          env:
+              CHECK: ${{ inputs.check }}
+              EVENT: ${{ github.event_name }}
+              BASE_SHA: ${{ github.event.pull_request.base.sha }}
+              HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          run: |
+              case "$CHECK" in
+                spec | base-tests | coverage) ;;
+                *) echo "::error::unknown check: '$CHECK' (expected spec, base-tests or coverage)"; exit 1 ;;
+              esac
+              if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+                echo "::error::the event $EVENT has no pull request to judge: run suiteguard on pull_request_target"
+                exit 1
+              fi
+              if [ "$EVENT" != pull_request_target ]; then
+                echo "::warning::on $EVENT a pull request can change the workflow that judges it: run suiteguard on pull_request_target"
+              fi
+
+        - name: Check out the base branch
+          uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+          with:
+              ref: ${{ github.event.pull_request.base.sha }}
+              path: base
+              persist-credentials: false
+
+        # The code under test is the pull request merged into the base branch, built from the
+        # two commits the event names rather than taken from GitHub's merge ref, which moves: a
+        # re-run then judges the same pair of commits as the first run.
+        - name: Check out the pull request
+          uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+          with:
+              ref: ${{ github.event.pull_request.head.sha }}
+              path: head
+              fetch-depth: 0
+              persist-credentials: false
+              # Running pull request code is the point of this action, forks included. It is safe
+              # here for the reasons at the top of this file.
+              allow-unsafe-pr-checkout: true # zizmor: ignore[unsafe-checkout] -- see the comment above
+
+        - name: Merge the base branch into it
+          shell: bash
+          env:
+              BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          run: |
+              git -C head -c user.name=suiteguard -c user.email=suiteguard@invalid \
+                merge --no-ff --no-edit "$BASE_SHA" ||
+                { echo "::error::the pull request does not merge cleanly into $BASE_SHA"; exit 1; }
+
+        - name: Install uv
+          uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+          with:
+              python-version: ${{ inputs.python-version }}
+              enable-cache: 'false'
+
+        - name: Run the check
+          shell: bash
+          env:
+              CHECK: ${{ inputs.check }}
+          run: |
+              # suiteguard's Python is a range, not one version: uv moves to a newer one by itself
+              # when the installed suiteguard needs it. The project's own stays the one set up above.
+              version=$(uv run --no-project --python '>=3.13' python -I -c 'import tomllib; print(tomllib.load(open("base/pyproject.toml", "rb"))["tool"]["suiteguard"]["version"])') ||
+                { echo "::error::the base branch's pyproject.toml names no version in [tool.suiteguard]"; exit 1; }
+              case "$CHECK" in
+                spec) arguments=(spec) ;;
+                base-tests) arguments=(base-tests --work "$RUNNER_TEMP/suiteguard-base-tests") ;;
+                coverage) arguments=(coverage check --work "$RUNNER_TEMP/suiteguard-coverage") ;;
+              esac
+              uvx --python '>=3.13' --from "suiteguard==$version" suiteguard "${arguments[@]}" --base base --head head

@@ -14,10 +14,9 @@ ROOT = Path(__file__).parents[1]
 WORKFLOW = """\
 jobs:
     checks:
-        uses: example/suiteguard/.github/workflows/check.yml@{commit} # v1
-    other:
         steps:
             - uses: actions/checkout@{other} # v6
+            - uses: example/suiteguard@{commit} # v1
 """
 
 
@@ -79,12 +78,12 @@ def test_a_changed_version_of_the_checker_is_an_item(tmp_path: Path, head: str, 
         ("b" * 40, "a" * 40, ["setting-changed: .github/workflows/checks.yml"]),
         ("a" * 40, "b" * 40, []),
     ],
-    ids=["own-workflow", "another-action"],
+    ids=["own-action", "another-action"],
 )
-def test_the_commit_of_the_checkers_workflow_is_not_an_ignored_pin(
+def test_the_commit_of_the_checkers_action_is_not_an_ignored_pin(
     tmp_path: Path, commit: str, other: str, items: list[str]
 ) -> None:
-    """Moving the workflow that runs the checks to another commit is an item; moving another action is not."""
+    """Moving the action that runs the checks to another commit is an item; moving another action is not."""
     _checkouts(tmp_path, "", "")
     for name, text in (
         ("base", WORKFLOW.format(commit="a" * 40, other="a" * 40)),
