@@ -51,8 +51,9 @@ floor = 95.0 # per cent of lines and of branches a new file needs
 
 `coverage` measures only what `--cov` names, so give it your source directory
 here or in the `addopts` of `[tool.pytest.ini_options]`. Loading pytest-cov is
-not enough. Branches are measured only with `branch = true` in
-`[tool.coverage.run]`; without it, every file counts as 100 % on branches.
+not enough. Branch coverage is off unless you turn it on, with `branch = true`
+in `[tool.coverage.run]` or `--cov-branch` next to `--cov`; while it is off,
+every file counts as 100 % on branches.
 
 Write the first coverage baseline and commit it:
 
