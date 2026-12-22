@@ -12,14 +12,12 @@ classifiers = [
   "Intended Audience :: Developers",
   "License :: OSI Approved :: BSD License",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
   "Topic :: Software Development :: Testing",
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dynamic = ["version"]
 # None, on purpose: the checks run before the environment of the project they judge exists.
 dependencies = []
@@ -48,6 +46,14 @@ Source = "https://github.com/isaac-cf-wong/suiteguard"
 Tracker = "https://github.com/isaac-cf-wong/suiteguard/issues"
 Home = "https://github.com/isaac-cf-wong/suiteguard"
 "Release Notes" = "https://github.com/isaac-cf-wong/suiteguard/releases"
+
+[tool.dependency-support-policy]
+# Rolling support floors (SPEC 0): the Python floor, and the lower bounds of any runtime dependency,
+# are raised on a schedule by the support_floor_update.yml workflow, not by Renovate. See
+# renovate.json.
+policy = "spec0"
+groups = ["project", "optional"]
+lock = "minimal"
 
 [tool.hatch.version]
 source = "vcs"
@@ -137,7 +143,7 @@ pytest_add_cli_args = [
 
 [tool.ruff]
 line-length = 120 # Matches Black's default
-target-version = "py311" # Align with CI (3.11–3.15) and requires-python (>=3.11)
+# No target-version: ruff takes it from requires-python, which the support policy raises.
 lint.extend-select = [
   "E",
   "F",
