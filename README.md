@@ -41,12 +41,19 @@ record = "tests/spec_changes.toml"
 [tool.suiteguard.base-tests]
 protected = ["tests"]        # taken from the base branch
 plugins = ["pytest_cov"]     # pytest plugins to load; none is loaded by itself
+pytest-args = ["--cov=src"]  # passed to pytest; `coverage` needs --cov
 sync-args = ["--group", "dev"] # passed to `uv sync`
 
 [tool.suiteguard.coverage]
 baseline = "tests/coverage_baseline.json"
 floor = 95.0 # per cent of lines and of branches a new file needs
 ```
+
+`coverage` measures only what `--cov` names, so give it your source directory
+here or in the `addopts` of `[tool.pytest.ini_options]`. Loading pytest-cov is
+not enough. Branch coverage is off unless you turn it on, with `branch = true`
+in `[tool.coverage.run]` or `--cov-branch` next to `--cov`; while it is off,
+every file counts as 100 % on branches.
 
 Write the first coverage baseline and commit it:
 
@@ -116,12 +123,14 @@ kind of item, with what each does and does not follow.
 
 ## Run the checks locally
 
-With the base branch checked out in `../base`, and `../work` not existing yet:
+Check out the base branch in `../base`. Each `--work` directory is created by
+the check that is given it and must not exist yet, so remove both before you run
+the checks again:
 
 ```shell
 uvx suiteguard@0.1.0 spec --base ../base --head .
-uvx suiteguard@0.1.0 base-tests --base ../base --head . --work ../work
-uvx suiteguard@0.1.0 coverage check --base ../base --head . --work ../work
+uvx suiteguard@0.1.0 base-tests --base ../base --head . --work ../work-base-tests
+uvx suiteguard@0.1.0 coverage check --base ../base --head . --work ../work-coverage
 ```
 
 `coverage update` rewrites the baseline when coverage has risen.

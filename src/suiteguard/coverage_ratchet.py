@@ -26,8 +26,11 @@ measured source directories, or code the base branch's coverage settings exclude
 A source file renamed or moved within them is a new file here, held only to the floor; the spec
 check reports one whose baseline entry is lower than that of the file it replaced.
 
-The tests must run with pytest-cov, named among the plugins of ``[tool.suiteguard.base-tests]``, and
-``uv`` must be installed. Configuration, read from the base branch's ``pyproject.toml``:
+The tests must run with pytest-cov: name it among the plugins of ``[tool.suiteguard.base-tests]``, and
+pass ``--cov=<source directory>`` in that table's ``pytest-args`` or in pytest's ``addopts``, since
+pytest-cov measures nothing without it. ``uv`` must be installed.
+
+Configuration, read from the base branch's ``pyproject.toml``:
 
 .. code-block:: toml
 
