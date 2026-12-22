@@ -1,8 +1,14 @@
 # suiteguard
 
 [![Python CI](https://github.com/isaac-cf-wong/suiteguard/actions/workflows/ci.yml/badge.svg)](https://github.com/isaac-cf-wong/suiteguard/actions/workflows/ci.yml)
+[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/isaac-cf-wong/suiteguard/main.svg)](https://results.pre-commit.ci/latest/github/isaac-cf-wong/suiteguard/main)
+[![Documentation Status](https://github.com/isaac-cf-wong/suiteguard/actions/workflows/documentation.yml/badge.svg)](https://isaac-cf-wong.github.io/suiteguard/)
+[![codecov](https://codecov.io/gh/isaac-cf-wong/suiteguard/graph/badge.svg?token=7150E24K9D)](https://codecov.io/gh/isaac-cf-wong/suiteguard)
+[![PyPI Version](https://img.shields.io/pypi/v/suiteguard)](https://pypi.org/project/suiteguard/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/suiteguard)](https://pypi.org/project/suiteguard/)
 [![License](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![SPEC 0 — Minimum Supported Dependencies](https://img.shields.io/badge/SPEC-0-green?labelColor=%23004811&color=%235CA038)](https://scientific-python.org/specs/spec-0000/)
 
 Keep a pull request from quietly weakening the tests that judge it.
 
@@ -19,10 +25,13 @@ checks:
 - **`coverage`** fails when a source file's line or branch coverage differs from
   its committed baseline, or a new file is below the floor.
 
-It needs Python 3.11 or newer and has no dependencies of its own. `base-tests`
-and `coverage` run pytest in environments they build with
-[uv](https://docs.astral.sh/uv/), so the project needs a `uv.lock`; `coverage`
-also needs pytest-cov.
+It runs on the Python versions that
+[SPEC 0](https://scientific-python.org/specs/spec-0000/) supports, those
+released in the last three years, and has no dependencies of its own.
+`base-tests` and `coverage` run pytest in environments they build with
+[uv](https://docs.astral.sh/uv/), so the project needs a `uv.lock`, and its
+tests can run on an older Python than suiteguard does; `coverage` also needs
+pytest-cov.
 
 ## Set up
 

@@ -81,4 +81,6 @@ jobs:
                     coverage) arguments=(coverage check --work work) ;;
                     *) echo "::error::unknown check: $CHECK"; exit 1 ;;
                   esac
-                  uvx --python 3.13 --from "suiteguard==$version" suiteguard "${arguments[@]}" --base base --head head
+                  # A range, not one version: uv moves to a newer Python by itself when the installed
+                  # suiteguard needs one. The project's own Python stays the one set up above.
+                  uvx --python '>=3.13' --from "suiteguard==$version" suiteguard "${arguments[@]}" --base base --head head
