@@ -87,24 +87,37 @@ concurrency:
 
 jobs:
     suiteguard:
-        uses: isaac-cf-wong/suiteguard/.github/workflows/check.yml@COMMIT # the full commit hash of a release
-        with:
-            python-version: '3.13' # the Python version your tests run on
+        strategy:
+            fail-fast: false
+            matrix:
+                check: [spec, base-tests, coverage]
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - uses: isaac-cf-wong/suiteguard@COMMIT # the full commit hash of a release
+              with:
+                  check: ${{ matrix.check }}
+                  python-version: '3.13' # the Python version your tests run on
 ```
 
-Once it is on the main branch, make its jobs required there. To run only some of
-the checks, add `checks: '["spec"]'` under `with:`.
+The action checks out both branches and installs uv itself, so the job needs no
+other step. Keep one check per job: `spec` runs nothing from the pull request,
+while the other two run its code. To run only some of the checks, shorten the
+list.
+
+Once the workflow is on the main branch, make its jobs required there:
+`suiteguard (spec)`, `suiteguard (base-tests)` and `suiteguard (coverage)`.
 
 ### Why a pull request cannot choose its own judge
 
 - `pull_request_target` runs the workflow as it is on the base branch, so a pull
   request that edits or deletes the workflow is still judged by the old one.
-- The workflow installs the version that the base branch's `pyproject.toml`
-  names, and the command refuses to run under any other.
+- The action installs the version that the base branch's `pyproject.toml` names,
+  and the command refuses to run under any other.
 - A pull request that changes that version, any other `[tool.suiteguard]`
-  setting, or the commit the workflow is pinned to has weakened the checks as
-  far as `spec` is concerned, and must declare it. Version updates of other
-  tools are not reported.
+  setting, or the commit the action is pinned to has weakened the checks as far
+  as `spec` is concerned, and must declare it. Version updates of other tools
+  are not reported.
 
 Do not add secrets, a write token or a cache to that workflow:
 `pull_request_target` runs the pull request's code in the base repository's

@@ -184,7 +184,7 @@ Items, by kind:
 ``setting-changed: <file>``
     A watched configuration file, such as the pre-commit configuration or a workflow, changed or was
     removed. Version pins (``rev:`` lines, the commit an action is pinned to) are ignored, except
-    the commit that suiteguard's own reusable workflow is pinned to.
+    the commit that suiteguard's own action is pinned to.
 ``dependency-removed: <group> <package>``
     A dependency group or optional extra lost a package, which can make the tests that need it skip.
 ``dependency-narrowed: <group> <package>``
@@ -305,10 +305,10 @@ _SUPPRESSION = re.compile(
 )
 
 #: Version pins that tools update on their own; they do not change what a check does. The commit of
-#: suiteguard's own workflow is not one of them, since it chooses how later pull requests are judged.
+#: suiteguard's own action is not one of them, since it chooses how later pull requests are judged.
 _PINS = (
     (re.compile(r"^(\s*-?\s*rev:\s*).*$", re.MULTILINE), r"\1<pin>"),
-    (re.compile(r"(uses:\s*(?![^@\s]*/(?i:suiteguard)/)[^@\s]+@)[0-9a-f]{40}(\s*#.*)?$", re.MULTILINE), r"\1<pin>"),
+    (re.compile(r"(uses:\s*(?![^@\s]*/(?i:suiteguard)[/@])[^@\s]+@)[0-9a-f]{40}(\s*#.*)?$", re.MULTILINE), r"\1<pin>"),
 )
 
 

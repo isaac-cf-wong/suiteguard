@@ -76,4 +76,4 @@ jobs:
               run: uv sync --group dev --frozen
 
             - name: Run zizmor
-              run: uv run --frozen zizmor .github/workflows
+              run: uv run --frozen zizmor .github/workflows action.yml
