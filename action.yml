@@ -95,8 +95,12 @@ runs:
               esac
               # The source beside this file, on a Python it supports; -I imports nothing from the
               # working directory. The project's own Python stays the one set up above.
-              python=$(sed -n 's/^requires-python = "\(.*\)"$/\1/p' "$GITHUB_ACTION_PATH/pyproject.toml")
-              uv run --no-project --python "${python:?}" python -I -c '
+              # (3.11 is the first Python that reads TOML.)
+              python=$(uv run --no-project --python '>=3.11' python -I -c '
+              import sys, tomllib
+              print(tomllib.load(open(sys.argv[1], "rb"))["project"]["requires-python"])
+              ' "$GITHUB_ACTION_PATH/pyproject.toml")
+              uv run --no-project --python "$python" python -I -c '
               import sys
               sys.path.insert(0, sys.argv.pop(1))
               from suiteguard.cli import main
