@@ -1,15 +1,9 @@
 """The ``suiteguard`` command: one subcommand per check.
 
-A project names the version that judges its pull requests in ``pyproject.toml``:
-
-.. code-block:: toml
-
-    [tool.suiteguard]
-    version = "1.2.3"
-
-A subcommand refuses to run if that names another version than the one installed, so a check can
-neither pass nor fail by accident under rules the project did not choose. The version is read from
-the checkout that sets the rules: the base branch's, never the pull request's.
+Each check reads its settings from its own table under ``[tool.suiteguard]`` in ``pyproject.toml``. A
+subcommand refuses to run if that holds anything else, so a misspelt table cannot leave its check on
+the defaults without a word. The settings are read from the checkout that sets the rules: the base
+branch's, never the pull request's.
 """
 
 from __future__ import annotations
@@ -29,20 +23,17 @@ COMMANDS = {
 }
 
 
-def version_problem(root: Path, installed: str) -> str | None:
-    """Why the *installed* version may not judge by the rules of the checkout *root*, if it may not."""
+def settings_problem(root: Path) -> str | None:
+    """What is wrong with the ``[tool.suiteguard]`` table of the checkout *root*, if anything."""
     path = root / "pyproject.toml"
     try:
         document = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except tomllib.TOMLDecodeError as exc:
         return f"{path} is not valid TOML: {exc}"
     table = document.get("tool", {}).get("suiteguard", {})
-    unknown = set(table) - {"version", "spec", "base-tests", "coverage"}
+    unknown = set(table) - set(COMMANDS)
     if unknown:
         return f"unknown [tool.suiteguard] keys: {sorted(unknown)}"
-    wanted = table.get("version", installed)
-    if wanted != installed:
-        return f"[tool.suiteguard] version is {wanted!r}, but suiteguard {installed} is running"
     return None
 
 
@@ -60,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     # The checkout that sets the rules: --base, or --root for `coverage update` (here by default).
     rules = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     rules.add_argument("--base", "--root", dest="root", type=Path, default=Path())
-    problem = version_problem(rules.parse_known_args(rest)[0].root, __version__)
+    problem = settings_problem(rules.parse_known_args(rest)[0].root)
     if problem and not {"-h", "--help"} & set(rest):
         print(f"error: {problem}", file=sys.stderr)
         return 2

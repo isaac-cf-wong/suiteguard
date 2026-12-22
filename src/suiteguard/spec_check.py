@@ -177,14 +177,14 @@ Items, by kind:
     script the base branch does not have yet can be added.
 ``setting-changed: pyproject.toml [<table>]``
     A checker table present on the base branch (pytest, coverage, ruff, ...) changed or was removed.
-    The settings of suiteguard itself are always watched, whatever ``settings`` lists. Among them is
-    ``version``, the version that judges pull requests: a pull request is judged by the version the
-    base branch names, and the item keeps a change of it from altering the checks of later pull
-    requests unannounced.
+    The settings of suiteguard itself are always watched, whatever ``settings`` lists.
 ``setting-changed: <file>``
     A watched configuration file, such as the pre-commit configuration or a workflow, changed or was
     removed. Version pins (``rev:`` lines, the commit an action is pinned to) are ignored, except
-    the commit that suiteguard's own action is pinned to.
+    the commit that suiteguard's own action is pinned to. That commit is the version that judges
+    pull requests: a pull request is judged by the one the base branch names, and the item keeps a
+    change of it from altering the checks of later pull requests unannounced. A workflow that uses the
+    action is therefore always watched, whatever ``files`` lists.
 ``dependency-removed: <group> <package>``
     A dependency group or optional extra lost a package, which can make the tests that need it skip.
 ``dependency-narrowed: <group> <package>``
@@ -259,10 +259,9 @@ DEFAULT_CONFIG: dict[str, object] = {
     "dependencies": ["dependency-groups", "project.optional-dependencies"],
 }
 
-#: suiteguard's own settings, watched whatever ``settings`` lists: they decide how, and by which
-#: version, later pull requests are judged.
+#: suiteguard's own settings, watched whatever ``settings`` lists: they decide how later pull requests
+#: are judged.
 _OWN_SETTINGS = (
-    "tool.suiteguard.version",
     "tool.suiteguard.spec",
     "tool.suiteguard.base-tests",
     "tool.suiteguard.coverage",
@@ -310,6 +309,10 @@ _PINS = (
     (re.compile(r"^(\s*-?\s*rev:\s*).*$", re.MULTILINE), r"\1<pin>"),
     (re.compile(r"(uses:\s*(?![^@\s]*/(?i:suiteguard)[/@])[^@\s]+@)[0-9a-f]{40}(\s*#.*)?$", re.MULTILINE), r"\1<pin>"),
 )
+
+#: The workflows of a project, and a step in one that runs suiteguard's own action.
+_WORKFLOWS = ".github/workflows/*.y*ml"
+_OWN_ACTION = re.compile(r"uses:\s*[\"']?[^@\s]*/(?i:suiteguard)[/@]")
 
 
 class UsageError(Exception):
@@ -2586,12 +2589,13 @@ def _setting_items(base: Path, head: Path, config: dict) -> set[str]:
         before = _lookup(base_pyproject, table)
         if before is not None and _lookup(head_pyproject, table) != before:
             items.add(f"setting-changed: pyproject.toml [{table}]")
-    for pattern in config["files"]:
-        for base_path in sorted(base.glob(pattern)):
-            label = base_path.relative_to(base).as_posix()
-            head_path = head / label
-            if not head_path.is_file() or _normalise(head_path.read_text()) != _normalise(base_path.read_text()):
-                items.add(f"setting-changed: {label}")
+    watched = {path for pattern in config["files"] for path in base.glob(pattern)}
+    watched |= {path for path in base.glob(_WORKFLOWS) if _OWN_ACTION.search(path.read_text())}
+    for base_path in sorted(watched):
+        label = base_path.relative_to(base).as_posix()
+        head_path = head / label
+        if not head_path.is_file() or _normalise(head_path.read_text()) != _normalise(base_path.read_text()):
+            items.add(f"setting-changed: {label}")
     for table in config["dependencies"]:
         before, after = _lookup(base_pyproject, table), _lookup(head_pyproject, table)
         if not isinstance(before, dict):
@@ -2846,14 +2850,14 @@ def refuse_outside_links(root: Path, config: dict) -> None:
     """Raise :class:`UsageError` if a path the check reads under *root* is a link to outside it.
 
     The paths read are the source and test directories, ``pyproject.toml``, the record, the
-    watched files and the check scripts with everything in their directories; anything else in the
-    checkout (a virtual environment, say) is not looked at.
+    watched files, the workflows and the check scripts with everything in their directories; anything
+    else in the checkout (a virtual environment, say) is not looked at.
     """
     top = root.resolve()
     paths = [root / "pyproject.toml", root / config["record"]]
     if config["coverage-baseline"]:
         paths.append(root / config["coverage-baseline"])
-    for pattern in config["files"]:
+    for pattern in (*config["files"], _WORKFLOWS):
         paths += sorted(root.glob(pattern))
     for pattern in config["checkers"]:
         for checker in sorted(root.glob(pattern)):

@@ -8,9 +8,9 @@ branding:
 # Run it from a workflow on pull_request_target, one check per job (see README.md).
 #
 # That trigger runs the calling workflow as it is on the base branch, so a pull request cannot
-# change or remove the job that judges it, and the version of suiteguard is the one the base
-# branch's pyproject.toml names. The cost of the trigger is that pull request code runs in a context
-# that could hold secrets and a write token. The calling workflow has to make the token read-only;
+# change or remove the job that judges it, nor the commit of this action it names, whose source is
+# what runs. The cost of the trigger is that pull request code runs in a context that could hold
+# secrets and a write token. The calling workflow has to make the token read-only;
 # this action references no secret, keeps checkout from persisting credentials, and restores and
 # saves no cache. The spec check only reads files: it installs, imports and runs nothing from the
 # pull request.
@@ -88,13 +88,21 @@ runs:
           env:
               CHECK: ${{ inputs.check }}
           run: |
-              # suiteguard's Python is a range, not one version: uv moves to a newer one by itself
-              # when the installed suiteguard needs it. The project's own stays the one set up above.
-              version=$(uv run --no-project --python '>=3.13' python -I -c 'import tomllib; print(tomllib.load(open("base/pyproject.toml", "rb"))["tool"]["suiteguard"]["version"])') ||
-                { echo "::error::the base branch's pyproject.toml names no version in [tool.suiteguard]"; exit 1; }
               case "$CHECK" in
                 spec) arguments=(spec) ;;
                 base-tests) arguments=(base-tests --work "$RUNNER_TEMP/suiteguard-base-tests") ;;
                 coverage) arguments=(coverage check --work "$RUNNER_TEMP/suiteguard-coverage") ;;
               esac
-              uvx --python '>=3.13' --from "suiteguard==$version" suiteguard "${arguments[@]}" --base base --head head
+              # The source beside this file, on a Python it supports; -I imports nothing from the
+              # working directory. The project's own Python stays the one set up above.
+              # (3.11 is the first Python that reads TOML.)
+              python=$(uv run --no-project --python '>=3.11' python -I -c '
+              import sys, tomllib
+              print(tomllib.load(open(sys.argv[1], "rb"))["project"]["requires-python"])
+              ' "$GITHUB_ACTION_PATH/pyproject.toml")
+              uv run --no-project --python "$python" python -I -c '
+              import sys
+              sys.path.insert(0, sys.argv.pop(1))
+              from suiteguard.cli import main
+              sys.exit(main())
+              ' "$GITHUB_ACTION_PATH/src" "${arguments[@]}" --base base --head head

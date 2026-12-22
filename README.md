@@ -35,13 +35,9 @@ pytest-cov.
 
 ## Set up
 
-Name the version that judges pull requests, and what each check needs to know,
-in `pyproject.toml`:
+Say what each check needs to know in `pyproject.toml`:
 
 ```toml
-[tool.suiteguard]
-version = "0.1.0" # the version that judges pull requests
-
 [tool.suiteguard.spec]
 src = ["src"]
 tests = ["tests"]
@@ -94,11 +90,16 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 30
         steps:
-            - uses: isaac-cf-wong/suiteguard@COMMIT # the full commit hash of a release
+            - uses: isaac-cf-wong/suiteguard@COMMIT # v0.1.0
               with:
                   check: ${{ matrix.check }}
                   python-version: '3.13' # the Python version your tests run on
 ```
+
+Replace `COMMIT` with the full commit hash of the release that the comment
+names. That commit is the version of suiteguard that judges pull requests, and
+the only place that names it. Renovate and Dependabot can update the hash and
+the comment together.
 
 The action checks out both branches and installs uv itself, so the job needs no
 other step. Keep one check per job: `spec` runs nothing from the pull request,
@@ -112,12 +113,12 @@ Once the workflow is on the main branch, make its jobs required there:
 
 - `pull_request_target` runs the workflow as it is on the base branch, so a pull
   request that edits or deletes the workflow is still judged by the old one.
-- The action installs the version that the base branch's `pyproject.toml` names,
-  and the command refuses to run under any other.
-- A pull request that changes that version, any other `[tool.suiteguard]`
-  setting, or the commit the action is pinned to has weakened the checks as far
-  as `spec` is concerned, and must declare it. Version updates of other tools
-  are not reported.
+- The commit in that workflow is the suiteguard that runs. The action uses the
+  source it comes with and installs no other.
+- A pull request that moves the action to another commit, or changes any
+  `[tool.suiteguard]` setting, has weakened the checks as far as `spec` is
+  concerned, and must declare it. That includes the pull requests of an update
+  tool. Version updates of other tools are not reported.
 
 Do not add secrets, a write token or a cache to that workflow:
 `pull_request_target` runs the pull request's code in the base repository's
@@ -145,9 +146,10 @@ kind of item, with what each does and does not follow.
 
 ## Run the checks locally
 
-Check out the base branch in `../base`. Each `--work` directory is created by
-the check that is given it and must not exist yet, so remove both before you run
-the checks again:
+Name the release your workflow uses, or the verdict can differ from the one on
+GitHub. Check out the base branch in `../base`. Each `--work` directory is
+created by the check that is given it and must not exist yet, so remove both
+before you run the checks again:
 
 ```shell
 uvx suiteguard@0.1.0 spec --base ../base --head .
