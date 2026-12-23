@@ -1,49 +1,11 @@
 """Hold each source file's line and branch coverage at a committed baseline.
 
-The baseline (``tests/coverage_baseline.json``) records, per source file, the percentage of its
-lines and of its branches that the tests cover, rounded down to 0.01 %. This check measures the
-coverage of a pull request's own tests on its own code and compares it with the baseline the pull
-request carries. The check passes only if
+The coverage of a pull request's own tests on its own code must equal the baseline the pull request
+carries, and a file new to the base branch's baseline must reach the floor.
 
-* the tests pass: pytest exits with status 0, since the coverage of a failing run says nothing
-  about the code (``update`` likewise refuses to write a baseline from one);
-* every source file's coverage equals its baseline entry: a file whose coverage fell fails, and so
-  does one whose coverage rose without the baseline being raised with it, so that the baseline
-  records every gain and a later pull request cannot give it back unnoticed;
-* the baseline has an entry for every measured file, and none for a file that was not measured;
-* a file the base branch's baseline does not have reaches the floor, ``floor`` per cent of its
-  lines and of its branches.
-
-Lowering an entry of the baseline is a weakening of the checks: the spec check reports it as ``coverage-lowered: <file>``, so it has to be declared in the spec-change record, in a pull
-request that changes no code.
-
-The tests are the pull request's own, so a deleted test lowers the coverage it gave. They run with
-the base branch's pytest settings, coverage settings and plugins (as in :mod:`suiteguard.base_tests`),
-and any coverage data file the pull request carries is removed first. What the check does not guard
-against is test code that tampers with its own measurement: it runs as the same user as this check
-and could, for example, write a coverage report of its own. Nor does it measure code moved out of the
-measured source directories, or code the base branch's coverage settings exclude (``exclude_also``).
-A source file renamed or moved within them is a new file here, held only to the floor; the spec
-check reports one whose baseline entry is lower than that of the file it replaced.
-
-The tests must run with pytest-cov: name it among the plugins of ``[tool.suiteguard.base-tests]``, and
-pass ``--cov=<source directory>`` in that table's ``pytest-args`` or in pytest's ``addopts``, since
-pytest-cov measures nothing without it. ``uv`` must be installed.
-
-Configuration, read from the base branch's ``pyproject.toml``:
-
-.. code-block:: toml
-
-    [tool.suiteguard.coverage]
-    baseline = "tests/coverage_baseline.json"  # the committed baseline
-    floor = 95.0  # minimum line and branch coverage, in per cent, of a new file
-
-Usage::
-
-    suiteguard coverage check --base <base checkout> --head <checkout under test> --work <new dir>
-    suiteguard coverage update [--root <checkout>]
-
-``update`` measures a checkout the same way and writes its baseline.
+docs/api/coverage_ratchet.md says what passes, how to configure the check and what it does not guard
+against. Keep it in step with this module. It is published at
+https://isaac-cf-wong.com/suiteguard/api/coverage_ratchet/.
 """
 
 from __future__ import annotations

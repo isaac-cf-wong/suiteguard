@@ -114,10 +114,11 @@ commands =
 [tool.mutmut]
 # mutmut copies the project into `mutants/` and mutates the copy, so the working tree is untouched.
 source_paths = ["src/suiteguard"]
-# `tests/`, `pyproject.toml` and `uv.lock` are copied by default. `scripts/` is not, and
-# tests/test_release_version.py imports from it, so it has to come along or every mutant is judged
-# against a suite that errors for reasons unrelated to the mutation.
-also_copy = ["scripts/"]
+# `tests/`, `pyproject.toml` and `uv.lock` are copied by default. `scripts/` and
+# `docs/` are not, and tests/test_release_version.py and tests/test_docs.py read them, so they have to
+# come along or every mutant is judged against a suite that errors for reasons unrelated to the
+# mutation.
+also_copy = ["scripts/", "docs/"]
 pytest_add_cli_args_test_selection = ["tests/"]
 # The default `addopts` turn on coverage, an XML report and a JUnit file. Under mutation testing
 # they cost more than the test run itself and the reports get overwritten once per mutant, so the

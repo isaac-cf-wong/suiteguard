@@ -3376,15 +3376,6 @@ def test_links_the_check_does_not_read_or_that_stay_inside_are_allowed(trees: tu
     assert spec_check.main(["--base", str(base), "--head", str(head)]) == 0
 
 
-def test_the_documented_configuration_is_valid_toml() -> None:
-    """The configuration example in the script's documentation parses and loads."""
-    doc = spec_check.__doc__ or ""
-    start = doc.index("[tool.suiteguard.spec]")
-    block = doc[start : doc.index("\n\n", start)]
-    table = tomllib.loads("\n".join(line.strip() for line in block.splitlines()))
-    assert spec_check.load_config(table)["record"] == "tests/spec_changes.toml"
-
-
 def test_main_reports_an_unparsable_file_as_a_usage_error(
     trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
