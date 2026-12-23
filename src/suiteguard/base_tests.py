@@ -1,44 +1,12 @@
 """Run the base branch's tests against a pull request's code.
 
-A pull request can change its own tests. This check judges the pull request's code with the tests
-as they are on the base branch instead, so a regression fails here whatever the pull request did to
-its tests. It builds a work tree from the code under test (normally the pull request merged into
-the base branch) and replaces every protected directory with the base branch's
-copy. Files that the pull request only *adds* under a protected directory are kept, so new tests run
-too, in addition to the base tests and never instead of them. No ``conftest.py`` is taken from the
-code under test, under a protected directory or in any directory above one, since its hooks would
-apply to the base tests too.
+A work tree is built from the code under test, with every protected directory replaced by the base
+branch's copy, and its test outcomes are compared with those of the base branch's own tree. The
+reference outcomes are read before any code under test runs.
 
-The base branch's tests also run against the base branch's own code, as a reference. pytest is
-configured from the base branch's ``[tool.pytest.ini_options]`` in both runs, and plugin autoloading
-is switched off, so only the plugins named in the base branch's ``[tool.suiteguard.base-tests]`` table load.
-The check passes only if pytest exits 0 against the code under test, no test fails or errors there,
-and every test that passes in the reference run also passes against the code under test: one that
-is skipped, deselected or never collected there fails the check, however that came about. A run
-that ends early fails it as well, because its report is missing or incomplete. The reference
-report is read, and its outcomes kept in memory, before any code under test runs, so nothing the
-code under test does can change what it is compared with.
-
-What the check does not guard against is code under test that tampers with its own test run or
-with this check: it runs as the same user, so it could, for example, write a JUnit report of its own
-and end the process, or signal or alter this process.
-
-pytest settings are read from ``[tool.pytest.ini_options]`` only, not from ``pytest.ini``, ``tox.ini``,
-``setup.cfg`` or pytest 9's ``[tool.pytest]``. The trees are built and run with ``uv``, which must be
-installed. Configuration, read from the base branch's ``pyproject.toml``::
-
-    [tool.suiteguard.base-tests]
-    protected = ["tests"]                 # directories replaced by the base copy
-    plugins = ["pytest_cov", "pytest_mock"]  # pytest plugins to load explicitly
-    sync-args = ["--group", "dev"]        # extra arguments to `uv sync`
-    pytest-args = []                      # extra arguments to pytest
-
-Usage::
-
-    suiteguard base-tests --base <base checkout> --head <checkout under test> --work <new dir>
-
-The work directory receives two trees, ``reference`` (the base branch) and ``candidate`` (the code
-under test), each with its own environment and JUnit report.
+docs/api/base_tests.md says what passes, how to configure the check and what it does not guard
+against. Keep it in step with this module. It is published at
+https://isaac-cf-wong.com/suiteguard/api/base_tests/.
 """
 
 from __future__ import annotations

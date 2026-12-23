@@ -143,8 +143,8 @@ reason = "The split no longer rounds; the new behaviour is pinned by test_split_
 ```
 
 Entries are only ever added.
-`python -c "import suiteguard.spec_check as s; print(s.__doc__)"` lists every
-kind of item, with what each does and does not follow.
+[Spec check](https://isaac-cf-wong.com/suiteguard/api/spec_check/) describes
+every kind of item, with what each does and does not see.
 
 ## Run the checks locally
 
