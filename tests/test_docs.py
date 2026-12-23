@@ -29,12 +29,23 @@ def _documented_settings(name: str) -> set[str]:
     return set(re.findall(r"^\| `([a-z-]+)` ", section, flags=re.MULTILINE))
 
 
-def _reported_kinds() -> set[str]:
-    """The kinds of the items the spec check builds: every f-string that starts with ``<kind>: ``."""
-    tree = ast.parse(Path(spec_check.__file__).read_text(encoding="utf-8"))
-    starts = [node.values[0] for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) and node.values]
-    found = [re.match(r"([a-z]+-[a-z]+): ", str(start.value)) for start in starts if isinstance(start, ast.Constant)]
-    return {match[1] for match in found if match}
+def _written_items() -> list[ast.expr]:
+    """What the spec check puts in its sets of items: ``items.add(...)`` and f-strings in a set display."""
+    found: list[ast.expr] = []
+    for node in ast.walk(ast.parse(Path(spec_check.__file__).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "items.add":
+            found += node.args
+        elif isinstance(node, ast.Set | ast.SetComp):
+            elements = node.elts if isinstance(node, ast.Set) else [node.elt]
+            found += [element for element in elements if isinstance(element, ast.JoinedStr)]
+    return found
+
+
+def _written_kind(item: ast.expr) -> str | None:
+    """The kind an item is written with, or None if it does not start with one as literal text."""
+    start = item.values[0] if isinstance(item, ast.JoinedStr) else item
+    match = re.match(r"([a-z]+(?:-[a-z]+)*): ", str(start.value)) if isinstance(start, ast.Constant) else None
+    return match[1] if match else None
 
 
 def test_the_spec_check_page_shows_the_default_configuration() -> None:
@@ -68,4 +79,12 @@ def test_every_kind_of_item_has_its_section_and_its_row() -> None:
     rows = re.findall(r"^\| \[`([a-z-]+)`\]\(#([a-z-]+)\) ", page, flags=re.MULTILINE)
     assert [title for title, _ in sections] == [form for _, form in sections]
     assert [name for name, _ in rows] == [target for _, target in rows] == [title for title, _ in sections]
-    assert {name for name, _ in rows} == _reported_kinds()
+    assert {name for name, _ in rows} == {_written_kind(item) for item in _written_items()}
+
+
+def test_every_item_is_written_with_its_kind() -> None:
+    """The check writes the kind of each item out where it adds it, so the test above sees every kind.
+
+    ``tests/conftest.py`` also looks up the kind of each item the tests produce, however it was built.
+    """
+    assert [ast.unparse(item) for item in _written_items() if _written_kind(item) is None] == []
