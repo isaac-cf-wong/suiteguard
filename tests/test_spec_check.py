@@ -3301,10 +3301,11 @@ def test_a_configuration_file_behind_a_directory_link_is_an_item(trees: tuple[Pa
 def test_directory_links_in_a_circle_are_entered_once(trees: tuple[Path, Path]) -> None:
     """A search that followed them again and again would not end."""
     head = trees[1]
+    # The targets are paths, since Windows does not resolve a link whose target has forward slashes.
     _write(head, "one/ruff.toml", "")
     (head / "two").mkdir()
-    (head / "one" / "to-two").symlink_to("../two", target_is_directory=True)
-    (head / "two" / "to-one").symlink_to("../one", target_is_directory=True)
+    (head / "one" / "to-two").symlink_to(Path("../two"), target_is_directory=True)
+    (head / "two" / "to-one").symlink_to(Path("../one"), target_is_directory=True)
     assert _items(trees) == ["setting-changed: one/ruff.toml", "setting-changed: two/to-one/ruff.toml"]
 
 
@@ -3320,7 +3321,7 @@ def test_a_link_into_an_ignored_directory_is_entered(trees: tuple[Path, Path]) -
     head = trees[1]
     _write(head, ".gitignore", ".venv/\n")
     _write(head, ".venv/data/pyrightconfig.json", "{}")
-    (head / "data").symlink_to(".venv/data", target_is_directory=True)
+    (head / "data").symlink_to(Path(".venv/data"), target_is_directory=True)
     _git(head, "init", "-q")
     assert _items(trees) == ["setting-changed: data/pyrightconfig.json"]
 
