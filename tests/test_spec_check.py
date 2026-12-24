@@ -3280,6 +3280,64 @@ def test_every_configuration_file_counts_when_git_cannot_list_the_ignored(trees:
     assert _items(trees) == ["setting-changed: ruff.toml"]
 
 
+def test_a_repository_around_the_checkout_hides_nothing(tmp_path: Path) -> None:
+    """What the repository of a parent directory ignores is not asked for."""
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, ".gitignore", "ruff.toml\n")
+    _write(tmp_path, "head/ruff.toml", "")
+    (tmp_path / "base").mkdir()
+    assert "setting-changed: ruff.toml" in _items((tmp_path / "base", tmp_path / "head"))
+
+
+def test_a_configuration_file_behind_a_directory_link_is_an_item(trees: tuple[Path, Path]) -> None:
+    """A checker can be started in a linked directory, so what the link leads to counts at its path too."""
+    for root, target in zip(trees, ("strict", "loose"), strict=True):
+        _write(root, "strict/pyrightconfig.json", '{"typeCheckingMode": "strict"}')
+        _write(root, "loose/pyrightconfig.json", '{"typeCheckingMode": "off"}')
+        (root / "tools").symlink_to(target, target_is_directory=True)
+    assert _items(trees) == ["setting-changed: tools/pyrightconfig.json"]
+
+
+def test_directory_links_in_a_circle_are_entered_once(trees: tuple[Path, Path]) -> None:
+    """A search that followed them again and again would not end."""
+    head = trees[1]
+    _write(head, "one/ruff.toml", "")
+    (head / "two").mkdir()
+    (head / "one" / "to-two").symlink_to("../two", target_is_directory=True)
+    (head / "two" / "to-one").symlink_to("../one", target_is_directory=True)
+    assert _items(trees) == ["setting-changed: one/ruff.toml", "setting-changed: two/to-one/ruff.toml"]
+
+
+def test_a_link_to_the_top_of_the_checkout_is_not_entered(trees: tuple[Path, Path]) -> None:
+    """Everything there is found already."""
+    _write(trees[1], "ruff.toml", "")
+    (trees[1] / "src" / "top").symlink_to("..", target_is_directory=True)
+    assert _items(trees) == ["setting-changed: ruff.toml"]
+
+
+def test_a_link_into_an_ignored_directory_is_not_entered(trees: tuple[Path, Path]) -> None:
+    """Such as one into a local environment."""
+    head = trees[1]
+    _write(head, ".gitignore", ".venv/\n")
+    _write(head, ".venv/lib/data/ruff.toml", "")
+    (head / "data").symlink_to(".venv/lib/data", target_is_directory=True)
+    _git(head, "init", "-q")
+    assert _items(trees) == []
+
+
+def test_a_directory_linked_outside_the_checkout_is_refused(tmp_path: Path) -> None:
+    """A configuration file behind the link would take effect unseen; on the base branch it is left alone."""
+    _write(tmp_path, "outside/pyrightconfig.json", "{}")
+    root = tmp_path / "root"
+    _write(root, "src/pkg/__init__.py", "")
+    (root / "tools").symlink_to(tmp_path / "outside", target_is_directory=True)
+    config = spec_check.load_config({})
+    with pytest.raises(spec_check.UsageError, match=r"tools is a link to outside the checkout"):
+        spec_check.refuse_outside_links(root, config)
+    (tmp_path / "head").mkdir()
+    assert not [item for item in spec_check.find_items(root, tmp_path / "head", config) if "tools" in item]
+
+
 def test_a_configuration_file_that_cannot_be_read_is_refused(
     trees: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

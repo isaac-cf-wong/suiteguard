@@ -529,6 +529,8 @@ reads in place of its table counts when it is added, too:
   does a checker's table in a `pyproject.toml` below the top. Which of them a
   checker uses depends on where it is started and what it is given, so a file
   that no run uses, such as one among test data, is an item too.
+- A linked directory is searched as well, and its files count at the link's path
+  too. A link to a directory outside the checkout ends the check with an error.
 - In a git checkout, files that git ignores and does not track, such as a local
   `.venv`, are left out. A committed file always counts, whatever `.gitignore`
   says.
@@ -536,7 +538,9 @@ reads in place of its table counts when it is added, too:
   error.
 
 **Not seen:** a file named by a command-line option or an environment variable,
-or by a setting such as ruff's `extend`, unless `files` lists it.
+or by a setting such as ruff's `extend`, unless `files` lists it, and the files
+of a git submodule, which the action does not check out: a submodule moved to
+another commit is not an item.
 
 Version pins are ignored (`rev:` lines, the commit an action is pinned to),
 except the commit that suiteguard's own action is pinned to. That commit is the

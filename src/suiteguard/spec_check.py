@@ -2421,7 +2421,9 @@ def _ignored(root: Path) -> set[Path]:
     """
     if not (root / ".git").exists():
         return set()
-    command = ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]
+    # Git runs no program of the user's own configuration to find changed files.
+    command = ["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--ignored"]
+    command += ["--exclude-standard", "--directory"]
     # A git hook sets variables such as GIT_DIR, which would name another repository.
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
@@ -2439,17 +2441,34 @@ def _refuse_unreadable(error: OSError) -> NoReturn:
 def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     """The files under *root*, by relative path, that may configure the checkers of *tables*.
 
-    They count in any directory, since a checker can be started in it or be given its files.
+    They count in any directory, since a checker can be started in it or be given its files, and so in a
+    linked one. A link to a directory outside *root* is not entered but is itself in the result, for
+    :func:`refuse_outside_links`.
     """
-    ignored = _ignored(root) | {root / ".git"}
+    top = root.resolve()
+    ignored = _ignored(top) | {top / ".git"}
     names = {"pyproject.toml", *_SHARED_CONFIG_FILES, *(name for table in tables for name in _CONFIG_FILES[table])}
-    found = {}
-    for parent, directories, files in os.walk(root, onerror=_refuse_unreadable):
-        directories[:] = [name for name in directories if Path(parent, name) not in ignored]
-        paths = {Path(parent, name) for name in names & {*files}} - ignored
-        found.update({path.relative_to(root).as_posix(): path for path in paths})
-    found.pop("pyproject.toml", None)  # The one at the top is compared table by table.
-    return found
+    found = []
+
+    def enters(path: Path, place: Path) -> bool:
+        if place in ignored:
+            return False
+        if not path.is_symlink():
+            return True
+        target = path.resolve()
+        if not target.is_relative_to(top):
+            found.append(path)
+            return False
+        # A link back to a directory that holds it would never end.
+        passed = {(root / above).resolve() for above in path.relative_to(root).parents}
+        return target not in passed and ignored.isdisjoint({target, *target.parents})
+
+    for parent, directories, files in os.walk(root, onerror=_refuse_unreadable, followlinks=True):
+        place = Path(parent).resolve()
+        directories[:] = [name for name in directories if enters(Path(parent, name), place / name)]
+        found += [Path(parent, name) for name in names & {*files} if place / name not in ignored]
+    # The pyproject.toml at the top is compared table by table.
+    return {path.relative_to(root).as_posix(): path for path in found if path != root / "pyproject.toml"}
 
 
 def _configures(path: Path, tables: set[str]) -> object:
