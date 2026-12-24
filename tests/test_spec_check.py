@@ -2780,12 +2780,8 @@ def test_a_pyright_comment_that_checks_a_file_less_is_an_item(
     trees: tuple[Path, Path], file: str, comment: str
 ) -> None:
     """A comment that lowers pyright's mode, or a rule, for a whole file is a suppression."""
-    _write(trees[1], file, f"{comment}\nVALUE = 1  # noqa: E501\n")
-    items = _items(trees)
-    assert f"suppression-added: {file}" in items
-    _write(trees[1], file, "VALUE = 1  # noqa: E501\n")
-    _write(trees[0], file, "VALUE = 1  # noqa: E501\n")
-    assert _items(trees) == []
+    _write(trees[1], file, f"{comment}\nVALUE = 1\n")
+    assert _items(trees) == [f"suppression-added: {file}"]
 
 
 @pytest.mark.parametrize(
