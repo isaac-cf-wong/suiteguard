@@ -2461,7 +2461,7 @@ def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
             return False
         # A link back to a directory that holds it would never end.
         passed = {(root / above).resolve() for above in path.relative_to(root).parents}
-        return target not in passed and ignored.isdisjoint({target, *target.parents})
+        return target not in passed
 
     for parent, directories, files in os.walk(root, onerror=_refuse_unreadable, followlinks=True):
         place = Path(parent).resolve()

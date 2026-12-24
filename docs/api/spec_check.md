@@ -530,7 +530,8 @@ reads in place of its table counts when it is added, too:
   checker uses depends on where it is started and what it is given, so a file
   that no run uses, such as one among test data, is an item too.
 - A linked directory is searched as well, and its files count at the link's path
-  too. A link to a directory outside the checkout ends the check with an error.
+  too. A link to a directory outside the checkout ends the check with an error,
+  unless only the base branch has it.
 - In a git checkout, files that git ignores and does not track, such as a local
   `.venv`, are left out. A committed file always counts, whatever `.gitignore`
   says.

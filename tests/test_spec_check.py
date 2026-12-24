@@ -3315,14 +3315,24 @@ def test_a_link_to_the_top_of_the_checkout_is_not_entered(trees: tuple[Path, Pat
     assert _items(trees) == ["setting-changed: ruff.toml"]
 
 
-def test_a_link_into_an_ignored_directory_is_not_entered(trees: tuple[Path, Path]) -> None:
-    """Such as one into a local environment."""
+def test_a_link_into_an_ignored_directory_is_entered(trees: tuple[Path, Path]) -> None:
+    """The link itself can be part of the change, so what a checker reads through it counts."""
     head = trees[1]
     _write(head, ".gitignore", ".venv/\n")
-    _write(head, ".venv/lib/data/ruff.toml", "")
-    (head / "data").symlink_to(".venv/lib/data", target_is_directory=True)
+    _write(head, ".venv/data/pyrightconfig.json", "{}")
+    (head / "data").symlink_to(".venv/data", target_is_directory=True)
     _git(head, "init", "-q")
+    assert _items(trees) == ["setting-changed: data/pyrightconfig.json"]
+
+
+def test_git_runs_no_program_named_in_its_configuration(trees: tuple[Path, Path]) -> None:
+    """Such as the one that git may ask which files changed."""
+    head = trees[1]
+    _git(head, "init", "-q")
+    _git(head, "add", ".")
+    _git(head, "config", "core.fsmonitor", "echo >ran")
     assert _items(trees) == []
+    assert not (head / "ran").exists()
 
 
 def test_a_directory_linked_outside_the_checkout_is_refused(tmp_path: Path) -> None:
