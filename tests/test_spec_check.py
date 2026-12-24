@@ -3195,16 +3195,29 @@ CONFIG_FILES = {
     ".mypy.ini": "[mypy]\nignore_errors = True",
 }
 
+#: Windows and macOS by default open these for the names above.
+OTHER_CASE = {
+    "PyrightConfig.json": "{}",
+    "src/Ruff.toml": "lint.select = []",
+    "PYTEST.INI": "[pytest]\naddopts = -k nothing",
+    "pyte\u017ft.toml": "[pytest]",
+    ".CoverageRC": "[run]\nbranch = false",
+    "MyPy.ini": "[mypy]\nignore_errors = True",
+    "Setup.cfg": "[tool:pytest]\naddopts = -k nothing",
+    "src/PyProject.toml": "[tool.ruff.lint]\nselect = []",
+}
 
-@pytest.mark.parametrize("name", CONFIG_FILES)
+
+@pytest.mark.parametrize("name", [*CONFIG_FILES, *OTHER_CASE])
 def test_a_configuration_file_added_changed_or_removed_is_an_item(trees: tuple[Path, Path], name: str) -> None:
     """A checker reads each of these in place of its table in pyproject.toml."""
     base, head = trees
-    _write(head, name, CONFIG_FILES[name])
+    text = {**CONFIG_FILES, **OTHER_CASE}[name]
+    _write(head, name, text)
     assert _items((base, head)) == [f"setting-changed: {name}"]
     assert _items((head, base)) == [f"setting-changed: {name}"]
-    _write(base, name, CONFIG_FILES[name] + "\n# changed")
-    comment_only = name in {"src/pyproject.toml", "tests/pyproject.toml"}
+    _write(base, name, text + "\n# changed")
+    comment_only = name in {"src/pyproject.toml", "tests/pyproject.toml", "src/PyProject.toml"}
     assert _items((base, head)) == ([] if comment_only else [f"setting-changed: {name}"])
 
 
@@ -3236,6 +3249,8 @@ def test_a_checker_s_section_in_a_shared_file_is_an_item(
         ("setup.cfg", "[metadata]\nname = pkg"),
         ("tox.ini", "[testenv]\ncommands = pytest"),
         ("packages/other/pyproject.toml", '[project]\nname = "other"'),
+        ("Setup.cfg", "[metadata]\nname = pkg"),
+        ("packages/other/PyProject.toml", '[project]\nname = "other"'),
         ("tox.ini", "[mypy]\nignore_errors = True"),
         (".git/ruff.toml", "lint.select = []"),
         ("uv.toml", ""),

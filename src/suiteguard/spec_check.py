@@ -2442,7 +2442,8 @@ def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     """The files under *root*, by relative path, that may configure the checkers of *tables*.
 
     They count in any directory, since a checker can be started in it or be given its files, and so in a
-    linked one. A link to a directory outside *root* is not entered but is itself in the result, for
+    linked one. The case of a name does not matter, since Windows and macOS by default open ``Ruff.toml``
+    for ``ruff.toml``. A link to a directory outside *root* is not entered but is itself in the result, for
     :func:`refuse_outside_links`.
     """
     top = root.resolve()
@@ -2466,7 +2467,7 @@ def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     for parent, directories, files in os.walk(root, onerror=_refuse_unreadable, followlinks=True):
         place = Path(parent).resolve()
         directories[:] = [name for name in directories if enters(Path(parent, name), place / name)]
-        found += [Path(parent, name) for name in names & {*files} if place / name not in ignored]
+        found += [Path(parent, name) for name in files if name.casefold() in names and place / name not in ignored]
     # The pyproject.toml at the top is compared table by table.
     return {path.relative_to(root).as_posix(): path for path in found if path != root / "pyproject.toml"}
 
@@ -2479,14 +2480,15 @@ def _configures(path: Path, tables: set[str]) -> object:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as error:
         _refuse_unreadable(error)
-    if path.name == "pyproject.toml":
+    name = path.name.casefold()
+    if name == "pyproject.toml":
         try:
             document = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             return text
         return {table: value for table in tables if (value := _lookup(document, table)) is not None} or None
-    if path.name in _SHARED_CONFIG_FILES:
-        sections = [re.escape(start) for table, start in _SHARED_CONFIG_FILES[path.name].items() if table in tables]
+    if name in _SHARED_CONFIG_FILES:
+        sections = [re.escape(start) for table, start in _SHARED_CONFIG_FILES[name].items() if table in tables]
         return text if sections and re.search(rf"^\s*\[\s*({'|'.join(sections)})", text, re.MULTILINE) else None
     return text
 
