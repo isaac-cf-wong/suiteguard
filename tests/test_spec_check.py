@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2801,6 +2802,13 @@ def test_a_pyright_comment_that_checks_a_file_more_is_not_an_item(trees: tuple[P
     assert _items(trees) == []
 
 
+def test_a_pyright_rule_spelled_right_is_not_the_same_as_one_in_lower_case(trees: tuple[Path, Path]) -> None:
+    """Pyright does not read the first of these, so the second is what turns the rule off."""
+    _write(trees[0], "src/pkg/__init__.py", "# pyright: reportreturntype=false\nVALUE = 1\n")
+    _write(trees[1], "src/pkg/__init__.py", "# pyright: reportReturnType=false\nVALUE = 1\n")
+    assert _items(trees) == ["suppression-added: src/pkg/__init__.py"]
+
+
 def test_text_after_a_pyright_ignore_sets_no_options(trees: tuple[Path, Path]) -> None:
     """``# pyright: ignore`` is for its line only, whatever follows it."""
     _write(trees[0], "src/pkg/__init__.py", "VALUE = 1  # pyright: ignore[reportCallIssue]\n")
@@ -3172,6 +3180,9 @@ CONFIG_FILES = {
     "packages/other/pyrightconfig.json": "{}",
     ".github/scripts/ruff.toml": "lint.select = []",
     "build/ruff.toml": "lint.select = []",
+    "dist/pytest.ini": "[pytest]\naddopts = -k nothing",
+    "node_modules/pkg/ruff.toml": "lint.select = []",
+    ".venv/pyrightconfig.json": "{}",
     "pytest.ini": "[pytest]\naddopts = -k nothing",
     ".pytest.ini": "",
     "tests/pytest.toml": "[pytest]",
@@ -3226,18 +3237,81 @@ def test_a_checker_s_section_in_a_shared_file_is_an_item(
         ("tox.ini", "[testenv]\ncommands = pytest"),
         ("packages/other/pyproject.toml", '[project]\nname = "other"'),
         ("tox.ini", "[mypy]\nignore_errors = True"),
-        (".venv/lib/ruff.toml", "lint.select = []"),
-        ("node_modules/pkg/ruff.toml", "lint.select = []"),
-        ("dist/ruff.toml", "lint.select = []"),
+        (".git/ruff.toml", "lint.select = []"),
         ("uv.toml", ""),
     ],
 )
 def test_a_file_that_configures_no_watched_checker_is_not_an_item(
     trees: tuple[Path, Path], name: str, text: str
 ) -> None:
-    """Nor is one in a directory that holds no code of the project."""
+    """Nor is one in git's own directory."""
     _write(trees[1], name, text)
     assert _items(trees) == []
+
+
+def _git(root: Path, *arguments: str) -> None:
+    subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
+
+
+def test_a_file_that_git_ignores_is_an_item_only_when_it_is_tracked(
+    trees: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local ``.venv`` is left out, but no ``.gitignore`` hides a file of the pull request."""
+    base, head = trees
+    for root in trees:
+        _write(root, ".gitignore", ".venv/\nruff.toml\n")
+    _write(head, ".venv/kept/ruff.toml", "")
+    _write(head, "src/ruff.toml", "")
+    _git(head, "init", "-q")
+    _git(head, "add", "-f", ".venv/kept/ruff.toml", "src/ruff.toml")
+    _write(head, ".venv/lib/pytest.ini", "")
+    _write(head, "ruff.toml", "")
+    _write(head, "tests/pytest.ini", "")
+    monkeypatch.setenv("GIT_DIR", str(base / "elsewhere"))  # As a git hook may set it.
+    found = ["setting-changed: .venv/kept/ruff.toml", "setting-changed: src/ruff.toml"]
+    assert _items(trees) == [*found, "setting-changed: tests/pytest.ini"]
+
+
+def test_every_configuration_file_counts_when_git_cannot_list_the_ignored(trees: tuple[Path, Path]) -> None:
+    """A failure of git adds items rather than hiding one."""
+    _write(trees[1], ".git", "gitdir: nowhere\n")
+    _write(trees[1], ".gitignore", "ruff.toml\n")
+    _write(trees[1], "ruff.toml", "")
+    assert _items(trees) == ["setting-changed: ruff.toml"]
+
+
+def test_a_configuration_file_that_cannot_be_read_is_refused(
+    trees: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is an error of use, not a crash and not a pass."""
+    _write(trees[1], "ruff.toml", "")
+    read_text = Path.read_text
+
+    def deny(path: Path, *args: object, **kwargs: object) -> str:
+        if path.name == "ruff.toml":
+            raise PermissionError(13, "Permission denied", str(path))
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    with pytest.raises(spec_check.UsageError, match=r"cannot read .*ruff\.toml: Permission denied"):
+        _items(trees)
+
+
+def test_a_directory_that_cannot_be_listed_is_refused(
+    trees: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A configuration file in it could not be seen."""
+    _write(trees[1], "closed/ruff.toml", "")
+    scandir = os.scandir
+
+    def deny(path: str) -> object:
+        if Path(path).name == "closed":
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", deny)
+    with pytest.raises(spec_check.UsageError, match=r"cannot read .*closed: Permission denied"):
+        _items(trees)
 
 
 def test_only_the_files_of_the_checkers_in_settings_are_watched(trees: tuple[Path, Path]) -> None:
@@ -3246,11 +3320,14 @@ def test_only_the_files_of_the_checkers_in_settings_are_watched(trees: tuple[Pat
     for name, text in CONFIG_FILES.items():
         if name != "src/pkg/pyproject.toml":  # Not valid TOML, so it may configure any checker.
             _write(head, name, text)
-    config = {**spec_check.load_config({}), "settings": ["tool.pyright", "tool.mypy.overrides"]}
+    config = {**spec_check.load_config({}), "settings": ["tool.pyright", "tool.mypy.overrides", "tool.coverage.run"]}
     items = spec_check.find_items(base, head, config)
     assert items == [
         f"setting-changed: {name}"
-        for name in (".mypy.ini", "mypy.ini", "packages/other/pyrightconfig.json", "pyrightconfig.json")
+        for name in (
+            *(".coveragerc", ".coveragerc.toml", ".mypy.ini", ".venv/pyrightconfig.json", "mypy.ini"),
+            *("packages/other/pyrightconfig.json", "pyrightconfig.json"),
+        )
     ]
 
 

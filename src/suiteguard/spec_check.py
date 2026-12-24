@@ -21,13 +21,14 @@ import json
 import math
 import os
 import re
+import subprocess
 import symtable
 import sys
 import tokenize
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
 DEFAULT_CONFIG: dict[str, object] = {
     "src": ["src"],
@@ -107,15 +108,6 @@ _SHARED_CONFIG_FILES = {
     "setup.cfg": {"tool.pytest": "tool:pytest", "tool.coverage": "coverage:", "tool.mypy": "mypy"},
     "tox.ini": {"tool.pytest": "pytest", "tool.coverage": "coverage:"},
 }
-
-#: Directories without code of the project, as ruff excludes them by default.
-_NO_CODE = frozenset(
-    {
-        *(".bzr", ".direnv", ".eggs", ".git", ".git-rewrite", ".hg", ".mypy_cache", ".nox", ".pants.d"),
-        *(".pytype", ".ruff_cache", ".svn", ".tox", ".venv", "__pypackages__", "_build", "buck-out", "dist"),
-        *("node_modules", "venv"),
-    }
-)
 
 #: Version pins that tools update on their own; they do not change what a check does. The commit of
 #: suiteguard's own action is not one of them, since it chooses how later pull requests are judged.
@@ -2091,7 +2083,7 @@ def _pyright_options(comment: str) -> list[str]:
     """The options for the whole file by which a ``# pyright:`` comment may check it less.
 
     They are the ``basic`` and ``standard`` modes, unless ``strict`` is beside them, which wins, and
-    each rule set to anything but an error (``pyright:reportReturnType=false``).
+    each rule set to anything but ``true`` or ``error`` (``pyright:reportReturnType=false``).
     """
     match = _PYRIGHT_OPTIONS.match(comment)
     if not match:
@@ -2421,17 +2413,41 @@ def _checker_tables(config: dict) -> set[str]:
     }
 
 
+def _ignored(root: Path) -> set[Path]:
+    """The files and directories of a git checkout that git ignores and does not track, such as ``.venv``.
+
+    A committed file is never one of them, whatever ``.gitignore`` says. Nothing is left out when *root*
+    is not the top of a checkout, or git cannot tell.
+    """
+    if not (root / ".git").exists():
+        return set()
+    command = ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]
+    # A git hook sets variables such as GIT_DIR, which would name another repository.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        # S603: the command is fixed, and listing files runs nothing from the checkout.
+        listed = subprocess.run(command, cwd=root, env=env, check=True, capture_output=True).stdout  # noqa: S603
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
+
+
+def _refuse_unreadable(error: OSError) -> NoReturn:
+    raise UsageError(f"cannot read {error.filename}: {error.strerror}") from error
+
+
 def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     """The files under *root*, by relative path, that may configure the checkers of *tables*.
 
-    They count in any directory: ruff and pytest look for the file nearest to the code, and the others
-    look in the directory they are started from.
+    They count in any directory, since a checker can be started in it or be given its files.
     """
+    ignored = _ignored(root) | {root / ".git"}
     names = {"pyproject.toml", *_SHARED_CONFIG_FILES, *(name for table in tables for name in _CONFIG_FILES[table])}
     found = {}
-    for parent, directories, files in os.walk(root):
-        directories[:] = [name for name in directories if name not in _NO_CODE]
-        found.update({(path := Path(parent, name)).relative_to(root).as_posix(): path for name in names & {*files}})
+    for parent, directories, files in os.walk(root, onerror=_refuse_unreadable):
+        directories[:] = [name for name in directories if Path(parent, name) not in ignored]
+        paths = {Path(parent, name) for name in names & {*files}} - ignored
+        found.update({path.relative_to(root).as_posix(): path for path in paths})
     found.pop("pyproject.toml", None)  # The one at the top is compared table by table.
     return found
 
@@ -2440,7 +2456,10 @@ def _configures(path: Path, tables: set[str]) -> object:
     """What a configuration file says to the checkers of *tables*, None if nothing."""
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as error:
+        _refuse_unreadable(error)
     if path.name == "pyproject.toml":
         try:
             document = tomllib.loads(text)

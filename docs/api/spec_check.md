@@ -525,15 +525,18 @@ reads in place of its table counts when it is added, too:
 - A `setup.cfg` with a section for pytest, coverage or mypy, before or after the
   change, is treated the same, and so is a `tox.ini` with one for pytest or
   coverage.
-- The files count in every directory, and so does a checker's table in a
-  `pyproject.toml` below the top. ruff and pytest use the file nearest to the
-  code, and the other checkers the one where they are started.
-- Directories that ruff excludes by default, such as `.venv`, `dist` and
-  `node_modules`, are left out.
+- The files count in every directory, `dist` and `node_modules` included, and so
+  does a checker's table in a `pyproject.toml` below the top. Which of them a
+  checker uses depends on where it is started and what it is given, so a file
+  that no run uses, such as one among test data, is an item too.
+- In a git checkout, files that git ignores and does not track, such as a local
+  `.venv`, are left out. A committed file always counts, whatever `.gitignore`
+  says.
+- A configuration file or a directory that cannot be read ends the check with an
+  error.
 
 **Not seen:** a file named by a command-line option or an environment variable,
-or by a setting such as ruff's `extend`, unless `files` lists it, and a file in
-a left-out directory that the project does check.
+or by a setting such as ruff's `extend`, unless `files` lists it.
 
 Version pins are ignored (`rev:` lines, the commit an action is pinned to),
 except the commit that suiteguard's own action is pinned to. That commit is the
