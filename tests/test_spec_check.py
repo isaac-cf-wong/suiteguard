@@ -3226,7 +3226,8 @@ def test_every_name_that_the_disk_takes_for_a_configuration_file_is_an_item(
     trees: tuple[Path, Path], tmp_path: Path
 ) -> None:
     """Asks the disk, of each character, whether it stands for a plain letter or is left out of a name."""
-    plain = [*sorted({letter for name in CONFIG_FILES for letter in name if letter.isalpha()}), "fi", "st"]
+    names = [name for name in CONFIG_FILES if "/" not in name]
+    plain = [*sorted({letter for name in names for letter in name if letter.isalpha()}), "fi", "st"]
     for part in plain:
         _write(tmp_path, f"letters/{part}", "")
     letters = tmp_path / "letters"
@@ -3243,7 +3244,7 @@ def test_every_name_that_the_disk_takes_for_a_configuration_file_is_an_item(
     ]
     missed = []
     for part, other in [("a", "A"), *same]:
-        name = next(name for name in CONFIG_FILES if part in name and "pyproject" not in name)
+        name = next(name for name in names if part in name)
         other_name = name.replace(part, other)
         _write(trees[1], other_name, CONFIG_FILES[name])
         if _items(trees) != [f"setting-changed: {other_name}"]:
