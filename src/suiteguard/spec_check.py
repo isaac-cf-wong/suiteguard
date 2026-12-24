@@ -2438,6 +2438,14 @@ def _refuse_unreadable(error: OSError) -> NoReturn:
     raise UsageError(f"cannot read {error.filename}: {error.strerror}") from error
 
 
+def _any_case(name: str) -> str:
+    """One spelling for the names that a disk may take for the same file, whatever their case.
+
+    Upper case comes first, since it alone turns a letter such as the dotless i into a plain one.
+    """
+    return name.upper().casefold()
+
+
 def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     """The files under *root*, by relative path, that may configure the checkers of *tables*.
 
@@ -2467,7 +2475,7 @@ def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     for parent, directories, files in os.walk(root, onerror=_refuse_unreadable, followlinks=True):
         place = Path(parent).resolve()
         directories[:] = [name for name in directories if enters(Path(parent, name), place / name)]
-        found += [Path(parent, name) for name in files if name.casefold() in names and place / name not in ignored]
+        found += [Path(parent, name) for name in files if _any_case(name) in names and place / name not in ignored]
     # The pyproject.toml at the top is compared table by table.
     return {path.relative_to(root).as_posix(): path for path in found if path != root / "pyproject.toml"}
 
@@ -2480,7 +2488,7 @@ def _configures(path: Path, tables: set[str]) -> object:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as error:
         _refuse_unreadable(error)
-    name = path.name.casefold()
+    name = _any_case(path.name)
     if name == "pyproject.toml":
         try:
             document = tomllib.loads(text)

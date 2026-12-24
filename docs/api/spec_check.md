@@ -526,7 +526,8 @@ reads in place of its table counts when it is added, too:
   change, is treated the same, and so is a `tox.ini` with one for pytest or
   coverage.
 - The case of a file's name does not matter: `Ruff.toml` counts as well, since
-  Windows and macOS by default open it for `ruff.toml`.
+  Windows and macOS by default open it for `ruff.toml`. A letter whose upper or
+  lower case is a plain one, such as the dotless `ı`, counts as that one.
 - The files count in every directory, `dist` and `node_modules` included, and so
   does a checker's table in a `pyproject.toml` below the top. Which of them a
   checker uses depends on where it is started and what it is given, so a file

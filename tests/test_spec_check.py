@@ -3195,12 +3195,13 @@ CONFIG_FILES = {
     ".mypy.ini": "[mypy]\nignore_errors = True",
 }
 
-#: Windows and macOS by default open these for the names above.
+#: Windows or macOS may open these for the names above.
 OTHER_CASE = {
     "PyrightConfig.json": "{}",
     "src/Ruff.toml": "lint.select = []",
     "PYTEST.INI": "[pytest]\naddopts = -k nothing",
     "pyte\u017ft.toml": "[pytest]",
+    "mypy.\u0131n\u0131": "[mypy]\nignore_errors = True",
     ".CoverageRC": "[run]\nbranch = false",
     "MyPy.ini": "[mypy]\nignore_errors = True",
     "Setup.cfg": "[tool:pytest]\naddopts = -k nothing",
@@ -3219,6 +3220,36 @@ def test_a_configuration_file_added_changed_or_removed_is_an_item(trees: tuple[P
     _write(base, name, text + "\n# changed")
     comment_only = name in {"src/pyproject.toml", "tests/pyproject.toml", "src/PyProject.toml"}
     assert _items((base, head)) == ([] if comment_only else [f"setting-changed: {name}"])
+
+
+def test_every_name_that_the_disk_takes_for_a_configuration_file_is_an_item(
+    trees: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """Asks the disk, of each character, whether it stands for a plain letter or is left out of a name."""
+    plain = [*sorted({letter for name in CONFIG_FILES for letter in name if letter.isalpha()}), "fi", "st"]
+    for part in plain:
+        _write(tmp_path, f"letters/{part}", "")
+    letters = tmp_path / "letters"
+    if not (letters / "A").exists():
+        pytest.skip("the disk tells upper from lower case")
+    characters = [chr(code) for code in range(0x80, 0x10000) if not 0xD800 <= code < 0xE000]
+    others = [other for character in characters for other in (character, f"a{character}")]
+    same = [
+        (part, other)
+        for other in others
+        if os.path.exists(letters / other)
+        for part in plain
+        if (letters / other).samefile(letters / part)
+    ]
+    missed = []
+    for part, other in [("a", "A"), *same]:
+        name = next(name for name in CONFIG_FILES if part in name and "pyproject" not in name)
+        other_name = name.replace(part, other)
+        _write(trees[1], other_name, CONFIG_FILES[name])
+        if _items(trees) != [f"setting-changed: {other_name}"]:
+            missed.append((part, ascii(other)))
+        (trees[1] / other_name).unlink()
+    assert missed == []
 
 
 @pytest.mark.parametrize("before", ["[metadata]\nname = pkg\n", "\ufeff"], ids=["below", "first-after-a-mark"])
