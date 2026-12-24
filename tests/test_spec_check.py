@@ -3201,6 +3201,7 @@ OTHER_CASE = {
     "src/Ruff.toml": "lint.select = []",
     "PYTEST.INI": "[pytest]\naddopts = -k nothing",
     "pyte\u017ft.toml": "[pytest]",
+    "ru\ufb00.toml": "lint.select = []",
     "mypy.\u0131n\u0131": "[mypy]\nignore_errors = True",
     ".CoverageRC": "[run]\nbranch = false",
     "MyPy.ini": "[mypy]\nignore_errors = True",
@@ -3225,22 +3226,25 @@ def test_a_configuration_file_added_changed_or_removed_is_an_item(trees: tuple[P
 def test_every_name_that_the_disk_takes_for_a_configuration_file_is_an_item(
     trees: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """Asks the disk, of each character, whether it stands for a plain letter or is left out of a name."""
+    """Asks the disk, of each character, whether it stands for plain letters or is left out of a name."""
     names = [name for name in CONFIG_FILES if "/" not in name]
-    plain = [*sorted({letter for name in names for letter in name if letter.isalpha()}), "fi", "st"]
+    # No character stands for more than three letters.
+    parts = {name[start : start + length] for name in names for length in (1, 2, 3) for start in range(len(name))}
+    plain = sorted(part for part in parts if part.isalpha())
+    # Each file has a prefix, since Windows reserves names such as "con".
     for part in plain:
-        _write(tmp_path, f"letters/{part}", "")
+        _write(tmp_path, f"letters/_{part}", "")
     letters = tmp_path / "letters"
-    if not (letters / "A").exists():
+    if not (letters / "_A").exists():
         pytest.skip("the disk tells upper from lower case")
     characters = [chr(code) for code in range(0x80, 0x10000) if not 0xD800 <= code < 0xE000]
     others = [other for character in characters for other in (character, f"a{character}")]
     same = [
         (part, other)
         for other in others
-        if os.path.exists(letters / other)
+        if os.path.exists(letters / f"_{other}")
         for part in plain
-        if (letters / other).samefile(letters / part)
+        if (letters / f"_{other}").samefile(letters / f"_{part}")
     ]
     missed = []
     for part, other in [("a", "A"), *same]:
