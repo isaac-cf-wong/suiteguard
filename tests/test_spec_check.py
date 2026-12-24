@@ -2772,7 +2772,6 @@ def test_a_type_ignore_code_added_or_widened_is_an_item(trees: tuple[Path, Path]
         "# pyright: strict, reportReturnType = none",
         "# pyright: reportReturnType=error, reportCallIssue=warning",
         "# pyright: strictListInference=false",
-        "# pyright: enableTypeIgnoreComments=true",
     ],
 )
 @pytest.mark.parametrize("file", ["src/pkg/__init__.py", "src/pkg/new.py"], ids=["existing", "new"])
@@ -2791,7 +2790,7 @@ def test_a_pyright_comment_that_checks_a_file_less_is_an_item(
         "# pyright: basic, strict",
         "# pyright: reportReturnType=true, reportCallIssue=error",
         "# pyright: strictListInference=true",
-        "# pyright: enableTypeIgnoreComments=false",
+        "# pyright : basic",
         "# Pyright: basic",
         "# see the notes on pyright: basic",
     ],
@@ -3169,6 +3168,10 @@ CONFIG_FILES = {
     "src/pkg/.ruff.toml": "lint.select = []",
     "src/pyproject.toml": "[tool.ruff.lint]\nselect = []",
     "src/pkg/pyproject.toml": "[tool.ruff",
+    "tests/pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-k nothing'",
+    "packages/other/pyrightconfig.json": "{}",
+    ".github/scripts/ruff.toml": "lint.select = []",
+    "build/ruff.toml": "lint.select = []",
     "pytest.ini": "[pytest]\naddopts = -k nothing",
     ".pytest.ini": "",
     "tests/pytest.toml": "[pytest]",
@@ -3190,16 +3193,29 @@ def test_a_configuration_file_added_changed_or_removed_is_an_item(trees: tuple[P
     assert _items((base, head)) == [f"setting-changed: {name}"]
     assert _items((head, base)) == [f"setting-changed: {name}"]
     _write(base, name, CONFIG_FILES[name] + "\n# changed")
-    assert _items((base, head)) == ([] if name == "src/pyproject.toml" else [f"setting-changed: {name}"])
+    comment_only = name in {"src/pyproject.toml", "tests/pyproject.toml"}
+    assert _items((base, head)) == ([] if comment_only else [f"setting-changed: {name}"])
 
 
-@pytest.mark.parametrize("section", ["coverage:run", "mypy", "mypy-pkg.*", "pytest"])
-@pytest.mark.parametrize("name", ["setup.cfg", "tox.ini"])
-def test_a_checker_s_section_in_a_shared_file_is_an_item(trees: tuple[Path, Path], name: str, section: str) -> None:
-    """The file is compared when either side has a section for a checker."""
+@pytest.mark.parametrize("before", ["[metadata]\nname = pkg\n", "\ufeff"], ids=["below", "first-after-a-mark"])
+@pytest.mark.parametrize(
+    ("name", "section"),
+    [
+        ("setup.cfg", "tool:pytest"),
+        ("setup.cfg", "coverage:run"),
+        ("setup.cfg", "mypy"),
+        ("setup.cfg", "mypy-pkg.*"),
+        ("tox.ini", "pytest"),
+        ("tox.ini", "coverage:run"),
+    ],
+)
+def test_a_checker_s_section_in_a_shared_file_is_an_item(
+    trees: tuple[Path, Path], name: str, section: str, before: str
+) -> None:
+    """The file is compared when either side has a section for a checker, after a byte order mark too."""
     for root in trees:
-        _write(root, name, "[metadata]\nname = pkg\n")
-    _write(trees[1], name, f"[metadata]\nname = pkg\n[{section}]\nx = 1\n")
+        _write(root, name, before)
+    _write(trees[1], name, f"{before}[{section}]\nx = 1\n")
     assert _items(trees) == [f"setting-changed: {name}"]
 
 
@@ -3209,16 +3225,17 @@ def test_a_checker_s_section_in_a_shared_file_is_an_item(trees: tuple[Path, Path
         ("setup.cfg", "[metadata]\nname = pkg"),
         ("tox.ini", "[testenv]\ncommands = pytest"),
         ("packages/other/pyproject.toml", '[project]\nname = "other"'),
+        ("tox.ini", "[mypy]\nignore_errors = True"),
         (".venv/lib/ruff.toml", "lint.select = []"),
-        ("examples/pyrightconfig.json", "{}"),
-        ("examples/setup.cfg", "[coverage:run]\nbranch = false"),
+        ("node_modules/pkg/ruff.toml", "lint.select = []"),
+        ("dist/ruff.toml", "lint.select = []"),
         ("uv.toml", ""),
     ],
 )
 def test_a_file_that_configures_no_watched_checker_is_not_an_item(
     trees: tuple[Path, Path], name: str, text: str
 ) -> None:
-    """Pyright, for one, reads only the file at the top of the project."""
+    """Nor is one in a directory that holds no code of the project."""
     _write(trees[1], name, text)
     assert _items(trees) == []
 
@@ -3227,10 +3244,14 @@ def test_only_the_files_of_the_checkers_in_settings_are_watched(trees: tuple[Pat
     """A project that names its checkers is told of their files alone; naming part of a table is enough."""
     base, head = trees
     for name, text in CONFIG_FILES.items():
-        _write(head, name, text)
+        if name != "src/pkg/pyproject.toml":  # Not valid TOML, so it may configure any checker.
+            _write(head, name, text)
     config = {**spec_check.load_config({}), "settings": ["tool.pyright", "tool.mypy.overrides"]}
     items = spec_check.find_items(base, head, config)
-    assert items == [f"setting-changed: {name}" for name in (".mypy.ini", "mypy.ini", "pyrightconfig.json")]
+    assert items == [
+        f"setting-changed: {name}"
+        for name in (".mypy.ini", "mypy.ini", "packages/other/pyrightconfig.json", "pyrightconfig.json")
+    ]
 
 
 def test_a_configuration_file_linked_outside_the_checkout_is_refused(tmp_path: Path) -> None:

@@ -521,14 +521,19 @@ reads in place of its table counts when it is added, too:
 | pyright  | `pyrightconfig.json`                                     |
 | mypy     | `mypy.ini`, `.mypy.ini`                                  |
 
-- A `setup.cfg` or `tox.ini` counts when it has a section for pytest, coverage
-  or mypy, before or after the change. Any change to it is then an item.
-- pytest and ruff also use such files, and a `pyproject.toml` with their table,
-  in directories below the top. Those are watched as well, except in hidden
-  directories.
+- Any change to such a file is an item, one of its comments included.
+- A `setup.cfg` with a section for pytest, coverage or mypy, before or after the
+  change, is treated the same, and so is a `tox.ini` with one for pytest or
+  coverage.
+- The files count in every directory, and so does a checker's table in a
+  `pyproject.toml` below the top. ruff and pytest use the file nearest to the
+  code, and the other checkers the one where they are started.
+- Directories that ruff excludes by default, such as `.venv`, `dist` and
+  `node_modules`, are left out.
 
 **Not seen:** a file named by a command-line option or an environment variable,
-or by a setting such as ruff's `extend`, unless `files` lists it.
+or by a setting such as ruff's `extend`, unless `files` lists it, and a file in
+a left-out directory that the project does check.
 
 Version pins are ignored (`rev:` lines, the commit an action is pinned to),
 except the commit that suiteguard's own action is pinned to. That commit is the

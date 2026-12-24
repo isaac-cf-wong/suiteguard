@@ -93,25 +93,29 @@ _SUPPRESSION = re.compile(
 #: only in lower case.
 _PYRIGHT_OPTIONS = re.compile(r"#\s*pyright:(?!\s*ignore)(?P<options>.*)")
 
-#: The files a checker reads in place of, or for a directory below, its table of pyproject.toml.
+#: The files a checker reads in place of its table of pyproject.toml.
 _CONFIG_FILES = {
-    "tool.pytest": frozenset({"pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"}),
-    "tool.coverage": frozenset({".coveragerc", ".coveragerc.toml"}),
-    "tool.ruff": frozenset({"ruff.toml", ".ruff.toml"}),
-    "tool.pyright": frozenset({"pyrightconfig.json"}),
-    "tool.mypy": frozenset({"mypy.ini", ".mypy.ini"}),
+    "tool.pytest": ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"),
+    "tool.coverage": (".coveragerc", ".coveragerc.toml"),
+    "tool.ruff": ("ruff.toml", ".ruff.toml"),
+    "tool.pyright": ("pyrightconfig.json",),
+    "tool.mypy": ("mypy.ini", ".mypy.ini"),
 }
 
-#: Files that several tools share, and the start of a section in them that belongs to a checker.
-_SHARED_CONFIG_FILES = frozenset({"setup.cfg", "tox.ini"})
-_SHARED_SECTIONS = {
-    "tool.pytest": re.compile(r"^\s*\[\s*(tool:)?pytest", re.MULTILINE),
-    "tool.coverage": re.compile(r"^\s*\[\s*coverage:", re.MULTILINE),
-    "tool.mypy": re.compile(r"^\s*\[\s*mypy", re.MULTILINE),
+#: Files that several tools share, and the start of the section in them that a checker reads.
+_SHARED_CONFIG_FILES = {
+    "setup.cfg": {"tool.pytest": "tool:pytest", "tool.coverage": "coverage:", "tool.mypy": "mypy"},
+    "tox.ini": {"tool.pytest": "pytest", "tool.coverage": "coverage:"},
 }
 
-#: The checkers that take a directory's own configuration over the one at the top of the project.
-_PER_DIRECTORY = frozenset({"tool.pytest", "tool.ruff"})
+#: Directories without code of the project, as ruff excludes them by default.
+_NO_CODE = frozenset(
+    {
+        *(".bzr", ".direnv", ".eggs", ".git", ".git-rewrite", ".hg", ".mypy_cache", ".nox", ".pants.d"),
+        *(".pytype", ".ruff_cache", ".svn", ".tox", ".venv", "__pypackages__", "_build", "buck-out", "dist"),
+        *("node_modules", "venv"),
+    }
+)
 
 #: Version pins that tools update on their own; they do not change what a check does. The commit of
 #: suiteguard's own action is not one of them, since it chooses how later pull requests are judged.
@@ -2087,7 +2091,7 @@ def _pyright_options(comment: str) -> list[str]:
     """The options for the whole file by which a ``# pyright:`` comment may check it less.
 
     They are the ``basic`` and ``standard`` modes, unless ``strict`` is beside them, which wins, and
-    each rule set to anything but an error (``pyright:reportreturntype=false``).
+    each rule set to anything but an error (``pyright:reportReturnType=false``).
     """
     match = _PYRIGHT_OPTIONS.match(comment)
     if not match:
@@ -2095,12 +2099,10 @@ def _pyright_options(comment: str) -> list[str]:
     options = dict.fromkeys(re.sub(r"\s+", "", option) for option in match["options"].split(","))
     found = [mode for mode in ("basic", "standard") if mode in options and "strict" not in options]
     for option in options:
-        name, equals, value = option.partition("=")
-        # This one checks less when it is on: it lets ``# type: ignore`` comments work.
-        checks_more = ("false",) if name == "enableTypeIgnoreComments" else ("true", "error")
-        if equals and value not in checks_more:
+        _, equals, value = option.partition("=")
+        if equals and value not in ("true", "error"):
             found.append(option)
-    return [f"pyright:{option}".lower() for option in found]
+    return [f"pyright:{option}" for option in found]
 
 
 def suppression_count(path: Path) -> Counter[str]:
@@ -2422,27 +2424,23 @@ def _checker_tables(config: dict) -> set[str]:
 def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
     """The files under *root*, by relative path, that may configure the checkers of *tables*.
 
-    Hidden directories, such as a virtual environment's, are left out.
+    They count in any directory: ruff and pytest look for the file nearest to the code, and the others
+    look in the directory they are started from.
     """
-    anywhere = {name for table in tables & _PER_DIRECTORY for name in _CONFIG_FILES[table]}
-    anywhere |= _SHARED_CONFIG_FILES | {"pyproject.toml"}
-    at_the_top = {name for table in tables for name in _CONFIG_FILES[table]} | _SHARED_CONFIG_FILES
+    names = {"pyproject.toml", *_SHARED_CONFIG_FILES, *(name for table in tables for name in _CONFIG_FILES[table])}
     found = {}
     for parent, directories, files in os.walk(root):
-        directories[:] = [name for name in directories if not name.startswith(".")]
-        names = at_the_top if Path(parent) == root else anywhere
+        directories[:] = [name for name in directories if name not in _NO_CODE]
         found.update({(path := Path(parent, name)).relative_to(root).as_posix(): path for name in names & {*files}})
+    found.pop("pyproject.toml", None)  # The one at the top is compared table by table.
     return found
 
 
-def _configures(root: Path, label: str, tables: set[str]) -> object:
+def _configures(path: Path, tables: set[str]) -> object:
     """What a configuration file says to the checkers of *tables*, None if nothing."""
-    path = root / label
-    if "/" in label:
-        tables = tables & _PER_DIRECTORY
-    if not tables or not path.is_file():
+    if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     if path.name == "pyproject.toml":
         try:
             document = tomllib.loads(text)
@@ -2450,7 +2448,8 @@ def _configures(root: Path, label: str, tables: set[str]) -> object:
             return text
         return {table: value for table in tables if (value := _lookup(document, table)) is not None} or None
     if path.name in _SHARED_CONFIG_FILES:
-        return text if any(_SHARED_SECTIONS[table].search(text) for table in tables & {*_SHARED_SECTIONS}) else None
+        sections = [re.escape(start) for table, start in _SHARED_CONFIG_FILES[path.name].items() if table in tables]
+        return text if sections and re.search(rf"^\s*\[\s*({'|'.join(sections)})", text, re.MULTILINE) else None
     return text
 
 
@@ -2460,7 +2459,7 @@ def _config_file_items(base: Path, head: Path, config: dict) -> set[str]:
     return {
         f"setting-changed: {label}"
         for label in {**_config_files(base, tables), **_config_files(head, tables)}
-        if _configures(base, label, tables) != _configures(head, label, tables)
+        if _configures(base / label, tables) != _configures(head / label, tables)
     }
 
 
