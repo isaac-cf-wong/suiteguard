@@ -169,7 +169,6 @@ uvx suiteguard@0.1.0 coverage check --base ../base --head . --work ../work-cover
 - pytest is configured from `[tool.pytest.ini_options]` alone. Settings in
   `pytest.ini`, `tox.ini`, `setup.cfg` or pytest 9's `[tool.pytest]` are not
   used.
-- `spec` watches the checker tables in `pyproject.toml`, not configuration files
-  that a checker reads in their place, such as `ruff.toml` or
-  `pyrightconfig.json`. List those under `files` in `[tool.suiteguard.spec]`. A
-  file that does not exist yet on the base branch is not reported.
+- `spec` watches the configuration of pytest, coverage, ruff, pyright and mypy.
+  List the files of any other checker under `files` in `[tool.suiteguard.spec]`.
+  Such a file is not reported while the base branch does not have it yet.

@@ -2763,6 +2763,56 @@ def test_a_type_ignore_code_added_or_widened_is_an_item(trees: tuple[Path, Path]
         assert _items(trees) == items, comment
 
 
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# pyright: basic",
+        "#pyright:standard",
+        "# pyright: reportReturnType=false",
+        "# pyright: strict, reportReturnType = none",
+        "# pyright: reportReturnType=error, reportCallIssue=warning",
+        "# pyright: strictListInference=false",
+        "# pyright: enableTypeIgnoreComments=true",
+    ],
+)
+@pytest.mark.parametrize("file", ["src/pkg/__init__.py", "src/pkg/new.py"], ids=["existing", "new"])
+def test_a_pyright_comment_that_checks_a_file_less_is_an_item(
+    trees: tuple[Path, Path], file: str, comment: str
+) -> None:
+    """A comment that lowers pyright's mode, or a rule, for a whole file is a suppression."""
+    _write(trees[1], file, f"{comment}\nVALUE = 1  # noqa: E501\n")
+    items = _items(trees)
+    assert f"suppression-added: {file}" in items
+    _write(trees[1], file, "VALUE = 1  # noqa: E501\n")
+    _write(trees[0], file, "VALUE = 1  # noqa: E501\n")
+    assert _items(trees) == []
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# pyright: strict",
+        "# pyright: basic, strict",
+        "# pyright: reportReturnType=true, reportCallIssue=error",
+        "# pyright: strictListInference=true",
+        "# pyright: enableTypeIgnoreComments=false",
+        "# Pyright: basic",
+        "# see the notes on pyright: basic",
+    ],
+)
+def test_a_pyright_comment_that_checks_a_file_more_is_not_an_item(trees: tuple[Path, Path], comment: str) -> None:
+    """Nor is one that pyright does not read."""
+    _write(trees[1], "src/pkg/__init__.py", f"{comment}\nVALUE = 1  # noqa: E501\n")
+    assert _items(trees) == []
+
+
+def test_text_after_a_pyright_ignore_sets_no_options(trees: tuple[Path, Path]) -> None:
+    """``# pyright: ignore`` is for its line only, whatever follows it."""
+    _write(trees[0], "src/pkg/__init__.py", "VALUE = 1  # pyright: ignore[reportCallIssue]\n")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 1  # pyright: ignore[reportCallIssue], basic, a=b\n")
+    assert _items(trees) == []
+
+
 def test_a_type_ignore_with_empty_brackets_is_an_item(trees: tuple[Path, Path]) -> None:
     """``# type: ignore[]`` names no code, so it counts as a blanket ``type: ignore``."""
     _write(trees[1], "src/pkg/__init__.py", "VALUE = 1  # noqa: E501\nOTHER = 2  # type: ignore[]\n")
@@ -3115,6 +3165,86 @@ def test_an_added_checker_table_is_not_an_item(trees: tuple[Path, Path]) -> None
     """An added checker table is not an item."""
     _edit(trees, "pyproject.toml", "[tool.ruff]", '[tool.pyright]\ntypeCheckingMode = "strict"\n\n[tool.ruff]')
     assert _items(trees) == []
+
+
+CONFIG_FILES = {
+    "pyrightconfig.json": '{"typeCheckingMode": "off"}',
+    "ruff.toml": "lint.select = []",
+    "src/pkg/.ruff.toml": "lint.select = []",
+    "src/pyproject.toml": "[tool.ruff.lint]\nselect = []",
+    "src/pkg/pyproject.toml": "[tool.ruff",
+    "pytest.ini": "[pytest]\naddopts = -k nothing",
+    ".pytest.ini": "",
+    "tests/pytest.toml": "[pytest]",
+    ".pytest.toml": "[pytest]",
+    "tox.ini": "[pytest]\naddopts = -k nothing",
+    "setup.cfg": "[metadata]\nname = pkg\n[tool:pytest]\naddopts = -k nothing",
+    ".coveragerc": "[run]\nbranch = false",
+    ".coveragerc.toml": "[run]\nbranch = false",
+    "mypy.ini": "[mypy]\nignore_errors = True",
+    ".mypy.ini": "[mypy]\nignore_errors = True",
+}
+
+
+@pytest.mark.parametrize("name", CONFIG_FILES)
+def test_a_configuration_file_added_changed_or_removed_is_an_item(trees: tuple[Path, Path], name: str) -> None:
+    """A checker reads each of these in place of its table in pyproject.toml."""
+    base, head = trees
+    _write(head, name, CONFIG_FILES[name])
+    assert _items((base, head)) == [f"setting-changed: {name}"]
+    assert _items((head, base)) == [f"setting-changed: {name}"]
+    _write(base, name, CONFIG_FILES[name] + "\n# changed")
+    assert _items((base, head)) == ([] if name == "src/pyproject.toml" else [f"setting-changed: {name}"])
+
+
+@pytest.mark.parametrize("section", ["coverage:run", "mypy", "mypy-pkg.*", "pytest"])
+@pytest.mark.parametrize("name", ["setup.cfg", "tox.ini"])
+def test_a_checker_s_section_in_a_shared_file_is_an_item(trees: tuple[Path, Path], name: str, section: str) -> None:
+    """The file is compared when either side has a section for a checker."""
+    for root in trees:
+        _write(root, name, "[metadata]\nname = pkg\n")
+    _write(trees[1], name, f"[metadata]\nname = pkg\n[{section}]\nx = 1\n")
+    assert _items(trees) == [f"setting-changed: {name}"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("setup.cfg", "[metadata]\nname = pkg"),
+        ("tox.ini", "[testenv]\ncommands = pytest"),
+        ("packages/other/pyproject.toml", '[project]\nname = "other"'),
+        (".venv/lib/ruff.toml", "lint.select = []"),
+        ("examples/pyrightconfig.json", "{}"),
+        ("examples/setup.cfg", "[coverage:run]\nbranch = false"),
+        ("uv.toml", ""),
+    ],
+)
+def test_a_file_that_configures_no_watched_checker_is_not_an_item(
+    trees: tuple[Path, Path], name: str, text: str
+) -> None:
+    """Pyright, for one, reads only the file at the top of the project."""
+    _write(trees[1], name, text)
+    assert _items(trees) == []
+
+
+def test_only_the_files_of_the_checkers_in_settings_are_watched(trees: tuple[Path, Path]) -> None:
+    """A project that names its checkers is told of their files alone; naming part of a table is enough."""
+    base, head = trees
+    for name, text in CONFIG_FILES.items():
+        _write(head, name, text)
+    config = {**spec_check.load_config({}), "settings": ["tool.pyright", "tool.mypy.overrides"]}
+    items = spec_check.find_items(base, head, config)
+    assert items == [f"setting-changed: {name}" for name in (".mypy.ini", "mypy.ini", "pyrightconfig.json")]
+
+
+def test_a_configuration_file_linked_outside_the_checkout_is_refused(tmp_path: Path) -> None:
+    """Like every file the check reads."""
+    (tmp_path / "outside.toml").write_text("")
+    root = tmp_path / "root"
+    _write(root, "src/pkg/__init__.py", "")
+    (root / "ruff.toml").symlink_to(tmp_path / "outside.toml")
+    with pytest.raises(spec_check.UsageError, match=r"ruff\.toml is a link to outside the checkout"):
+        spec_check.refuse_outside_links(root, spec_check.load_config({}))
 
 
 def test_a_changed_workflow_or_hook_configuration_is_an_item(trees: tuple[Path, Path]) -> None:

@@ -87,8 +87,8 @@ dependencies = ["dependency-groups", "project.optional-dependencies"]
 | `src`          | directories of code; a pull request with items must not change them               |
 | `tests`        | directories scanned for removed tests and assertions, skips, hooks and tolerances |
 | `record`       | the spec-change record                                                            |
-| `settings`     | checker tables of `pyproject.toml` to watch                                       |
-| `files`        | configuration files to watch                                                      |
+| `settings`     | checker tables of `pyproject.toml` to watch, with the files read in their place   |
+| `files`        | other configuration files to watch, once the base branch has them                 |
 | `checkers`     | the project's own check scripts, such as `scripts/check_units.py`                 |
 | `dependencies` | tables whose groups or extras are watched for lost packages                       |
 
@@ -446,6 +446,13 @@ A source file has more suppression comments of any one kind and rule code:
   `# noqa: E501,F401`.
 - A comment that names no code is an item too, since it suppresses every rule.
   Narrowing such a comment to named codes is therefore also reported.
+- A `# pyright:` comment sets options for its whole file. The `basic` and
+  `standard` modes count, and so does a rule set to anything but `true` or
+  `error`, such as `# pyright: reportReturnType=false`. `# pyright: strict` does
+  not.
+
+**Not seen:** a `# pyright: strict` comment that is removed, and mypy's
+`# mypy:` comments.
 
 ### coverage-lowered
 
@@ -503,7 +510,25 @@ or was removed. The settings of suiteguard itself are always watched, whatever
 `setting-changed: <file>`
 
 A watched configuration file, such as the pre-commit configuration or a
-workflow, changed or was removed.
+workflow, changed or was removed. A file that a checker named in `settings`
+reads in place of its table counts when it is added, too:
+
+| Checker  | Files                                                    |
+| -------- | -------------------------------------------------------- |
+| pytest   | `pytest.toml`, `pytest.ini`, and both with a leading dot |
+| coverage | `.coveragerc`, `.coveragerc.toml`                        |
+| ruff     | `ruff.toml`, `.ruff.toml`                                |
+| pyright  | `pyrightconfig.json`                                     |
+| mypy     | `mypy.ini`, `.mypy.ini`                                  |
+
+- A `setup.cfg` or `tox.ini` counts when it has a section for pytest, coverage
+  or mypy, before or after the change. Any change to it is then an item.
+- pytest and ruff also use such files, and a `pyproject.toml` with their table,
+  in directories below the top. Those are watched as well, except in hidden
+  directories.
+
+**Not seen:** a file named by a command-line option or an environment variable,
+or by a setting such as ruff's `extend`, unless `files` lists it.
 
 Version pins are ignored (`rev:` lines, the commit an action is pinned to),
 except the commit that suiteguard's own action is pinned to. That commit is the
