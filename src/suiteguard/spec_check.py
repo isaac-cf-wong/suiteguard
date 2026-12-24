@@ -21,13 +21,14 @@ import json
 import math
 import os
 import re
+import subprocess
 import symtable
 import sys
 import tokenize
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
 DEFAULT_CONFIG: dict[str, object] = {
     "src": ["src"],
@@ -88,6 +89,25 @@ _SUPPRESSION = re.compile(
     r"|pragma:\s*no\s*(?:cover|branch)",
     re.IGNORECASE,
 )
+
+#: A comment that sets pyright's options for its whole file. Pyright reads it anywhere in the file, but
+#: only in lower case.
+_PYRIGHT_OPTIONS = re.compile(r"#\s*pyright:(?!\s*ignore)(?P<options>.*)")
+
+#: The files a checker reads in place of its table of pyproject.toml.
+_CONFIG_FILES = {
+    "tool.pytest": ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"),
+    "tool.coverage": (".coveragerc", ".coveragerc.toml"),
+    "tool.ruff": ("ruff.toml", ".ruff.toml"),
+    "tool.pyright": ("pyrightconfig.json",),
+    "tool.mypy": ("mypy.ini", ".mypy.ini"),
+}
+
+#: Files that several tools share, and the start of the section in them that a checker reads.
+_SHARED_CONFIG_FILES = {
+    "setup.cfg": {"tool.pytest": "tool:pytest", "tool.coverage": "coverage:", "tool.mypy": "mypy"},
+    "tox.ini": {"tool.pytest": "pytest", "tool.coverage": "coverage:"},
+}
 
 #: Version pins that tools update on their own; they do not change what a check does. The commit of
 #: suiteguard's own action is not one of them, since it chooses how later pull requests are judged.
@@ -2056,7 +2076,25 @@ def _suppressions(comment: str) -> list[str]:
             found += [f"{kind}:{code}" for code in codes]
         else:
             found.append(kind)
-    return found
+    return found + _pyright_options(comment)
+
+
+def _pyright_options(comment: str) -> list[str]:
+    """The options for the whole file by which a ``# pyright:`` comment may check it less.
+
+    They are the ``basic`` and ``standard`` modes, unless ``strict`` is beside them, which wins, and
+    each rule set to anything but ``true`` or ``error`` (``pyright:reportReturnType=false``).
+    """
+    match = _PYRIGHT_OPTIONS.match(comment)
+    if not match:
+        return []
+    options = dict.fromkeys(re.sub(r"\s+", "", option) for option in match["options"].split(","))
+    found = [mode for mode in ("basic", "standard") if mode in options and "strict" not in options]
+    for option in options:
+        _, equals, value = option.partition("=")
+        if equals and value not in ("true", "error"):
+            found.append(option)
+    return [f"pyright:{option}" for option in found]
 
 
 def suppression_count(path: Path) -> Counter[str]:
@@ -2368,6 +2406,111 @@ def _suppression_items(base: Path, head: Path, directories: list[str]) -> set[st
     return items
 
 
+def _checker_tables(config: dict) -> set[str]:
+    """The checkers with configuration files of their own that ``settings`` watches, whole or in part."""
+    return {
+        table for table in _CONFIG_FILES if any(f"{watched}.".startswith(f"{table}.") for watched in config["settings"])
+    }
+
+
+def _ignored(root: Path) -> set[Path]:
+    """The files and directories of a git checkout that git ignores and does not track, such as ``.venv``.
+
+    A committed file is never one of them, whatever ``.gitignore`` says. Nothing is left out when *root*
+    is not the top of a checkout, or git cannot tell.
+    """
+    if not (root / ".git").exists():
+        return set()
+    # Git runs no program of the user's own configuration to find changed files.
+    command = ["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--ignored"]
+    command += ["--exclude-standard", "--directory"]
+    # A git hook sets variables such as GIT_DIR, which would name another repository.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        # S603: the command is fixed, and listing files runs nothing from the checkout.
+        listed = subprocess.run(command, cwd=root, env=env, check=True, capture_output=True).stdout  # noqa: S603
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
+
+
+def _refuse_unreadable(error: OSError) -> NoReturn:
+    raise UsageError(f"cannot read {error.filename}: {error.strerror}") from error
+
+
+def _any_case(name: str) -> str:
+    """One spelling for the names that a disk may take for the same file, whatever their case.
+
+    Upper case comes first, since it alone turns a letter such as the dotless i into a plain one.
+    """
+    return name.upper().casefold()
+
+
+def _config_files(root: Path, tables: set[str]) -> dict[str, Path]:
+    """The files under *root*, by relative path, that may configure the checkers of *tables*.
+
+    They count in any directory, since a checker can be started in it or be given its files, and so in a
+    linked one. The case of a name does not matter, since Windows and macOS by default open ``Ruff.toml``
+    for ``ruff.toml``. A link to a directory outside *root* is not entered but is itself in the result, for
+    :func:`refuse_outside_links`.
+    """
+    top = root.resolve()
+    ignored = _ignored(top) | {top / ".git"}
+    names = {"pyproject.toml", *_SHARED_CONFIG_FILES, *(name for table in tables for name in _CONFIG_FILES[table])}
+    found = []
+
+    def enters(path: Path, place: Path) -> bool:
+        if place in ignored:
+            return False
+        if not path.is_symlink():
+            return True
+        target = path.resolve()
+        if not target.is_relative_to(top):
+            found.append(path)
+            return False
+        # A link back to a directory that holds it would never end.
+        passed = {(root / above).resolve() for above in path.relative_to(root).parents}
+        return target not in passed
+
+    for parent, directories, files in os.walk(root, onerror=_refuse_unreadable, followlinks=True):
+        place = Path(parent).resolve()
+        directories[:] = [name for name in directories if enters(Path(parent, name), place / name)]
+        found += [Path(parent, name) for name in files if _any_case(name) in names and place / name not in ignored]
+    # The pyproject.toml at the top is compared table by table.
+    return {path.relative_to(root).as_posix(): path for path in found if path != root / "pyproject.toml"}
+
+
+def _configures(path: Path, tables: set[str]) -> object:
+    """What a configuration file says to the checkers of *tables*, None if nothing."""
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as error:
+        _refuse_unreadable(error)
+    name = _any_case(path.name)
+    if name == "pyproject.toml":
+        try:
+            document = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            return text
+        return {table: value for table in tables if (value := _lookup(document, table)) is not None} or None
+    if name in _SHARED_CONFIG_FILES:
+        sections = [re.escape(start) for table, start in _SHARED_CONFIG_FILES[name].items() if table in tables]
+        return text if sections and re.search(rf"^\s*\[\s*({'|'.join(sections)})", text, re.MULTILINE) else None
+    return text
+
+
+def _config_file_items(base: Path, head: Path, config: dict) -> set[str]:
+    """Configuration files of the watched checkers that were added, changed or removed."""
+    tables = _checker_tables(config)
+    return {
+        f"setting-changed: {label}"
+        for label in {**_config_files(base, tables), **_config_files(head, tables)}
+        if _configures(base / label, tables) != _configures(head / label, tables)
+    }
+
+
 def _setting_items(base: Path, head: Path, config: dict) -> set[str]:
     items = set()
     base_pyproject, head_pyproject = read_toml(base / "pyproject.toml"), read_toml(head / "pyproject.toml")
@@ -2577,6 +2720,7 @@ def find_items(base: Path, head: Path, config: dict) -> list[str]:
     items |= _replacement_items(base, head, config["tests"])
     items |= _suppression_items(base, head, config["src"])
     items |= _setting_items(base, head, config)
+    items |= _config_file_items(base, head, config)
     items |= _checker_items(base, head, config["checkers"])
     items |= _coverage_items(base, head, config["coverage-baseline"])
     return sorted(items)
@@ -2636,8 +2780,8 @@ def refuse_outside_links(root: Path, config: dict) -> None:
     """Raise :class:`UsageError` if a path the check reads under *root* is a link to outside it.
 
     The paths read are the source and test directories, ``pyproject.toml``, the record, the
-    watched files, the workflows and the check scripts with everything in their directories; anything
-    else in the checkout (a virtual environment, say) is not looked at.
+    watched files, the checkers' configuration files, the workflows and the check scripts with everything
+    in their directories; anything else in the checkout (a virtual environment, say) is not looked at.
     """
     top = root.resolve()
     paths = [root / "pyproject.toml", root / config["record"]]
@@ -2645,6 +2789,7 @@ def refuse_outside_links(root: Path, config: dict) -> None:
         paths.append(root / config["coverage-baseline"])
     for pattern in (*config["files"], _WORKFLOWS):
         paths += sorted(root.glob(pattern))
+    paths += _config_files(root, _checker_tables(config)).values()
     for pattern in config["checkers"]:
         for checker in sorted(root.glob(pattern)):
             paths.append(checker)

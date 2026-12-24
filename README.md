@@ -166,10 +166,10 @@ uvx suiteguard@0.1.0 coverage check --base ../base --head . --work ../work-cover
 - `base-tests` and `coverage` run the pull request's code as the same user as
   the check. They catch regressions and weakened tests, not code written to
   tamper with its own test run.
-- pytest is configured from `[tool.pytest.ini_options]` alone. Settings in
-  `pytest.ini`, `tox.ini`, `setup.cfg` or pytest 9's `[tool.pytest]` are not
-  used.
-- `spec` watches the checker tables in `pyproject.toml`, not configuration files
-  that a checker reads in their place, such as `ruff.toml` or
-  `pyrightconfig.json`. List those under `files` in `[tool.suiteguard.spec]`. A
-  file that does not exist yet on the base branch is not reported.
+- `base-tests` and `coverage` configure pytest from `[tool.pytest.ini_options]`
+  alone. Settings in `pytest.ini`, `tox.ini`, `setup.cfg` or pytest 9's
+  `[tool.pytest]` are not used.
+- `spec` watches the configuration of pytest, coverage, ruff, pyright and mypy.
+  The files of any other checker can be listed under `files` in
+  `[tool.suiteguard.spec]`; a listed file is not reported when a pull request
+  adds it, only when it is changed or removed later.
