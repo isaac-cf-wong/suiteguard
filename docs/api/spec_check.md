@@ -29,6 +29,7 @@ The check reads files only: nothing from either checkout is imported or run.
 | --------------------------------------------- | ------------------------------------------------------------- |
 | [`test-removed`](#test-removed)               | a test is gone, renamed or moved                              |
 | [`assert-removed`](#assert-removed)           | a test function has fewer assertions                          |
+| [`assert-weakened`](#assert-weakened)         | a test function has fewer assertions that test equality       |
 | [`raises-replaced`](#raises-replaced)         | a test file may replace `pytest.raises` or `pytest.warns`     |
 | [`cases-removed`](#cases-removed)             | a parametrized test has fewer cases                           |
 | [`skip-added`](#skip-added)                   | an existing test may be skipped or expected to fail           |
@@ -109,6 +110,34 @@ a file there cannot stand in for the base branch's copy.
 
 A test function present on the base branch is gone: deleted, renamed or moved.
 
+Code that certainly never runs is left out of the scan, here and for the items
+below. A test moved under `if False:` is therefore gone, and an assertion moved
+there, or after a `return`, is removed. Left out are:
+
+- the block of an `if` or `while` whose condition is a false constant (`False`,
+  `0`, `None`, `not True`, `x and False`), and the `else` of an `if` whose
+  condition is a true one;
+- the block of a `for` over an empty list, tuple or dict display;
+- what follows `return`, `raise`, `continue` or `break` in the same block, or an
+  `if` that always ends in one.
+
+A condition with a comparison is never taken as constant.
+
+**Not seen:** any other way to keep a test from running or from reaching its
+assertions, such as:
+
+- a condition that happens to be false (`if 1 == 2:`, `if DISABLED:`), or an
+  early `return` under one;
+- an assertion in a `lambda` that is never called, or one whose failure is
+  caught;
+- a later definition or assignment that takes over the test's name, or
+  `__test__ = False`;
+- an existing test with no assertion of its own that returns early.
+
+The base branch's copy of the test still judges that pull request in the
+[base-tests check](base_tests.md). The pull requests after it are judged with
+the test as merged.
+
 ### assert-removed
 
 `assert-removed: <file>::<function>`
@@ -160,6 +189,33 @@ pytest or unittest, through `exec` or through `builtins`. It still counts as an
 assertion.
 
 </details>
+
+### assert-weakened
+
+`assert-weakened: <file>::<function>`
+
+A function under the test directories has as many assertions as before, or more,
+but fewer that test equality: `assert a == b` became `assert a is not None`.
+These test equality:
+
+- an `assert` with `==`, `is`, or a call of `allclose`, `isclose`,
+  `array_equal`, `array_equiv` or `equals` in its condition;
+- the equality helpers of unittest, numpy and pandas (`assertEqual`, `assertIs`,
+  `assert_allclose`, `assert_frame_equal`, ...);
+- `pytest.raises`, `pytest.warns`, `assertRaises` and `assertWarns`, which test
+  for one kind of exception or warning.
+
+**Not seen:** any other rewriting to a weaker assertion, since only their number
+is compared:
+
+- one that still tests equality, of something that says less:
+  `assert a.shape == b.shape` for `assert a == b`;
+- one that did not test equality before: `assert a > 0` for `assert a > 5`;
+- one made up for by an equality added to the same function;
+- one in a test that loses an assertion as well, which is reported as
+  [`assert-removed`](#assert-removed) only.
+
+As above, the base branch's copy of the test still judges that pull request.
 
 ### raises-replaced
 
@@ -437,7 +493,8 @@ by unpacking, and a mapping changed in place (`opts["rtol"] = ...`,
 
 `suppression-added: <file>`
 
-A source file has more suppression comments of any one kind and rule code:
+A file under the source directories (`src`) has more suppression comments of any
+one kind and rule code. Test files are not read for these. The comments are
 `# type: ignore`, `# pyright: ignore`, `# noqa`, or `# pragma: no cover` /
 `no branch`.
 
