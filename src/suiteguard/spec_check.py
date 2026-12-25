@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import symtable
 import sys
@@ -154,7 +155,47 @@ def load_config(pyproject: dict) -> dict:
             raise UsageError(f"[tool.suiteguard.spec] {key} must be a string")
         config[key] = value
     config["coverage-baseline"] = coverage_baseline(pyproject)
+    config["left-out-marks"] = left_out_marks(pyproject)
     return config
+
+
+#: A name in a ``-m`` expression, with the arguments pytest lets follow it, or a word of the grammar.
+_MARK_NAME = re.compile(r"((?:[\w:+.\[\]\\/-])+)(?:\([^)]*\))?")
+
+
+def left_out_marks(pyproject: dict) -> frozenset[str]:
+    """The marks that take a test out of the run, by the ``-m`` expression of pytest's settings.
+
+    That is each name under an odd number of ``not``, so ``slow`` and ``gpu`` in
+    ``not slow and not (gpu or cloud)``. The arguments are read in the order pytest gets them,
+    ``addopts`` first and suiteguard's own ``pytest-args`` after it, and the last ``-m`` counts.
+    """
+    settings = _lookup(pyproject, "tool.pytest.ini_options") or _lookup(pyproject, "tool.pytest") or {}
+    arguments: list[str] = []
+    for value in (_lookup(settings, "addopts"), _lookup(pyproject, "tool.suiteguard.base-tests.pytest-args")):
+        arguments += shlex.split(value) if isinstance(value, str) else map(str, value or [])
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("-m", default="")
+    names: list[str] = []
+
+    def placeholder(match: re.Match[str]) -> str:
+        if match[1] in {"and", "or", "not"}:
+            return match[0]
+        names.append(match[1])
+        return f"_{len(names) - 1}"
+
+    def under_not(node: ast.AST, *, negated: bool) -> set[str]:
+        if isinstance(node, ast.Name):
+            return {names[int(node.id[1:])]} if negated else set()
+        negated ^= isinstance(node, ast.UnaryOp)
+        return {name for child in ast.iter_child_nodes(node) for name in under_not(child, negated=negated)}
+
+    try:
+        expression = parser.parse_known_args(arguments)[0].m
+        tree = ast.parse(_MARK_NAME.sub(placeholder, expression).strip() or "_", mode="eval") if expression else None
+    except (argparse.ArgumentError, SyntaxError) as exc:
+        raise UsageError(f"cannot read the -m expression in pytest's settings: {exc}") from exc
+    return frozenset(under_not(tree, negated=False)) if tree else frozenset()
 
 
 def _lookup(document: dict, dotted: str) -> object:
@@ -194,6 +235,9 @@ class _Function:
         self.exact = 0
         self.cases = 0
         self.skips = 0
+        #: How many marks in a function's own decorators take it out of the run (see left_out_marks).
+        #: They reach no other test; one anywhere else counts among the skips.
+        self.marks = 0
         #: Per tolerance name, ``(where, value)`` in source order. ``where`` identifies the call the
         #: tolerance is passed to (the call without its tolerance arguments), so a tolerance is
         #: compared with its own earlier value rather than with another call's.
@@ -379,7 +423,7 @@ def _alias_bindings(tree: ast.Module) -> list[tuple[str, list[str]]]:
     return [(name, parts) for name, value in pairs if (parts := _dotted(value))]
 
 
-def _imported_names(tree: ast.Module) -> dict[str, list[list[str]]]:
+def _imported_names(tree: ast.Module, marks: frozenset[str] = frozenset()) -> dict[str, list[list[str]]]:
     """The names a module's imports bind, each with every dotted name it is bound to.
 
     ``from pytest import skip as off`` binds ``off`` to ``pytest.skip``; ``import pytest as pt`` binds
@@ -389,7 +433,8 @@ def _imported_names(tree: ast.Module) -> dict[str, list[list[str]]]:
     ``keep, off = print, pytest.skip``, ``holder.off = pytest.skip`` or ``pt = pytest``, binds it
     like an import, followed through any chain of such aliases. A name keeps every meaning any of
     these gives it, in any order and anywhere in the module, so a later binding of the same name
-    cannot hide an earlier one.
+    cannot hide an earlier one. An alias of one of *marks* (``slow = pytest.mark.slow``) is followed
+    in the same way.
     """
     names: dict[str, list[list[str]]] = {}
 
@@ -410,7 +455,7 @@ def _imported_names(tree: ast.Module) -> dict[str, list[list[str]]]:
         for name, parts in aliases:
             for value in _expanded(names, parts):
                 meaning = [value[0], value[-1]] if len(value) > 1 else value[:1]
-                wanted = len(value) == 1 or value[-1] in _STAR_NAMES
+                wanted = len(value) == 1 or value[-1] in _STAR_NAMES | marks
                 if value[0] in _ROOTS and wanted and meaning not in names.get(name, []):
                     bind(name, meaning)
                     changed = True
@@ -1664,6 +1709,9 @@ class _TestScan(ast.NodeVisitor):
     an assertion after a ``return`` is removed.
     """
 
+    #: The marks that take a test out of the run: see left_out_marks.
+    marks: frozenset[str] = frozenset()
+
     def __init__(
         self,
         imported: dict[str, list[list[str]]] | None = None,
@@ -1684,6 +1732,8 @@ class _TestScan(ast.NodeVisitor):
         self._bound = (bound or set()) | (_assigned_as_global(table) if table else set())
         self._tables: list[symtable.SymbolTable | None] = [table]
         self._used: set[int] = set()
+        # The ids of the nodes in the decorators of functions.
+        self._decorating: set[int] = set()
         # Which calls are pytest.raises or pytest.warns, and the scopes the visit is in, outermost first.
         self._raising = raising or _Raising(ast.Module(body=[], type_ignores=[]))
         self._scopes: list[ast.AST] = [self._raising.module]
@@ -1808,6 +1858,7 @@ class _TestScan(ast.NodeVisitor):
             function.bases = [self._top_level(base) for base in node.bases]
             function.binds = _body_names(node.body)
         else:
+            self._decorating |= {id(part) for decorator in node.decorator_list for part in ast.walk(decorator)}
             function.hook = node.name.startswith("pytest_") or any(
                 _dotted(decorator.func if isinstance(decorator, ast.Call) else decorator)[-1:] == ["hookimpl"]
                 for decorator in node.decorator_list
@@ -1885,19 +1936,28 @@ class _TestScan(ast.NodeVisitor):
             self._current().exact += self._tests_equality(node.test)
         self.generic_visit(node)
 
+    def _count_read(self, node: ast.Name | ast.Attribute, names: list[list[str]]) -> None:
+        """Count *node*, read as any of *names*, if it is a skip or a mark that takes a test out of the run."""
+        if any(name[-1] in _SKIPS and name[0] in _ROOTS for name in names):
+            self._current().skips += 1
+        elif any(name[-1] in self.marks and name[0] == "pytest" for name in names):
+            if id(node) in self._decorating:
+                self._current().marks += 1
+            else:
+                self._current().skips += 1
+
     def visit_Attribute(self, node: ast.Attribute) -> None:
         # ``pytest.skip`` as written, or an attribute an alias stored a skip to (``holder.off``) read.
         names = self._resolve(node)
-        if (node.attr in _SKIPS and any({"pytest", "unittest", "mark"} & set(name) for name in names)) or (
-            isinstance(node.ctx, ast.Load) and any(name[-1] in _SKIPS and name[0] in _ROOTS for name in names)
-        ):
+        if node.attr in _SKIPS and any({"pytest", "unittest", "mark"} & set(name) for name in names):
             self._current().skips += 1
+        elif isinstance(node.ctx, ast.Load):
+            self._count_read(node, names)
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
-        names = self._resolve(node) if isinstance(node.ctx, ast.Load) else []
-        if any(name[-1] in _SKIPS and name[0] in _ROOTS for name in names):
-            self._current().skips += 1
+        if isinstance(node.ctx, ast.Load):
+            self._count_read(node, self._resolve(node))
 
     def _mapping(self, node: ast.expr, form: str) -> str:
         """The form a followed mapping is recorded in: *form*, after the name it is bound to."""
@@ -1967,11 +2027,17 @@ class _TestScan(ast.NodeVisitor):
                 self._current().tolerances.setdefault(target.id, []).append(("", _number(value)))
 
 
-def scan_tests(path: Path, label: str, spread: tuple[set[str], set[tuple[str, str]]] | None = None) -> _TestScan:
+def scan_tests(
+    path: Path,
+    label: str,
+    spread: tuple[set[str], set[tuple[str, str]]] | None = None,
+    marks: frozenset[str] = frozenset(),
+) -> _TestScan:
     """Scan one Python file under the test directories.
 
     *spread*: the names any of them passes as ``**name`` or ``**name()``, and those of them it
-    imported, with the module it imported each from (see _passed_mappings).
+    imported, with the module it imported each from (see _passed_mappings). *marks*: see
+    left_out_marks.
     """
     tree = _parse(path, label)
     called, imported = spread or (set(), set())
@@ -1979,12 +2045,13 @@ def scan_tests(path: Path, label: str, spread: tuple[set[str], set[tuple[str, st
     mine = {name for module, name in imported if module == path.stem}
     mappings = _passed_mappings(tree, called | mine, mine)
     scan = _TestScan(
-        _imported_names(tree),
+        _imported_names(tree, marks),
         _module_bindings(tree),
         _symbol_table(path.read_bytes(), label),
         mappings,
         raising=_Raising(tree),
     )
+    scan.marks = marks
     scan.visit(tree)
     return scan
 
@@ -2236,7 +2303,7 @@ def _compare_function(where: str, before: _Function, after: _Function | None) ->
         items.add(f"assert-weakened: {where}")
     if after.cases < before.cases:
         items.add(f"cases-removed: {where}")
-    if after.skips > before.skips:
+    if after.skips + after.marks > before.skips + before.marks:
         items.add(f"skip-added: {where}")
     for key in sorted(before.tolerances.keys() | after.tolerances.keys() | after.implicit.keys()):
         values = before.tolerances.get(key, [])
@@ -2443,7 +2510,7 @@ def _replacement_items(base: Path, head: Path, tests: list[str]) -> set[str]:
     return items
 
 
-def _test_items(base: Path, head: Path, directories: list[str]) -> set[str]:
+def _test_items(base: Path, head: Path, directories: list[str], marks: frozenset[str]) -> set[str]:
     items: set[str] = set()
     head_tests = _python_files(head, directories)
     base_tests = _python_files(base, directories)
@@ -2455,21 +2522,21 @@ def _test_items(base: Path, head: Path, directories: list[str]) -> set[str]:
         {name for tree in trees for name in imported_spread_names(tree)},
     )
     for label, base_path in base_tests.items():
-        base_scan = scan_tests(base_path, label, spread)
+        base_scan = scan_tests(base_path, label, spread, marks)
         if label not in head_tests:  # the whole file is gone: name what it held
             for name, before in base_scan.functions.items():
                 if name != "<module>":
                     items |= _compare_function(f"{label}::{name}", before, None)
             items |= _changed_hooks(label, base_scan.functions, {})
             continue
-        head_scan = scan_tests(head_tests[label], label, spread)
+        head_scan = scan_tests(head_tests[label], label, spread, marks)
         for name, before in base_scan.functions.items():
             items |= _compare_function(f"{label}::{name}", before, head_scan.functions.get(name))
         items |= _added_skips(label, head_scan, base_scan.functions)
         items |= _changed_hooks(label, base_scan.functions, head_scan.functions)
     for label, head_path in head_tests.items():
         if label not in base_tests:
-            head_scan = scan_tests(head_path, label, spread)
+            head_scan = scan_tests(head_path, label, spread, marks)
             items |= _added_skips(label, head_scan, {})
             items |= _changed_hooks(label, {}, head_scan.functions)
     skipped = {item.removeprefix("skip-added: ") for item in items if item.startswith("skip-added: ")}
@@ -2798,7 +2865,7 @@ def _lowered(before: object, after: object) -> bool:
 
 def find_items(base: Path, head: Path, config: dict) -> list[str]:
     """Every way the code under test weakens the checks of the base branch, as sorted item strings."""
-    items = _test_items(base, head, config["tests"])
+    items = _test_items(base, head, config["tests"], config["left-out-marks"])
     items |= _replacement_items(base, head, config["tests"])
     items |= _suppression_items(base, head, config["src"])
     items |= _setting_items(base, head, config)

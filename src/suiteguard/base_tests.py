@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 #: Directories never copied into the work tree.
 _SKIP = shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache", "mutants")
@@ -33,6 +33,27 @@ DEFAULT_CONFIG: dict[str, list[str]] = {
 
 #: Name of the pytest configuration file written into the work tree.
 INI_NAME = "base-tests-pytest.ini"
+
+#: A pytest plugin written into the reference tree, and the directory it writes to: one file per
+#: process, since pytest-xdist's workers each deselect the tests for themselves.
+_PLUGIN_NAME = "base_tests_deselected"
+_PLUGIN = '''"""Record the test files that pytest deselects tests of."""
+
+import os
+from pathlib import Path
+
+_FILES = set()
+
+
+def pytest_deselected(items):
+    _FILES.update(item.nodeid.split("::", 1)[0] for item in items)
+
+
+def pytest_unconfigure():
+    folder = Path(__file__).with_suffix("")
+    folder.mkdir(exist_ok=True)
+    (folder / str(os.getpid())).write_text("\\n".join(sorted(_FILES)), encoding="utf-8")
+'''
 
 
 def read_pyproject(root: Path) -> dict:
@@ -223,8 +244,33 @@ def run_pytest(tree: Path, config: dict[str, list[str]], env: dict[str, str]) ->
     return subprocess.run(command, cwd=tree, env=env, check=False).returncode, junit
 
 
-def judge_reference(status: int, junit: Path, expected_modules: list[str]) -> tuple[dict[str, str], list[str]]:
-    """The reference run's outcomes, with any problem that leaves nothing to judge against."""
+def deselected_modules(tree: Path) -> set[str]:
+    """Dotted names of the test files that pytest deselected tests of in *tree*'s run."""
+    lines = [line for path in (tree / _PLUGIN_NAME).glob("*") for line in path.read_text("utf-8").splitlines()]
+    return {".".join(PurePosixPath(line).with_suffix("").parts) for line in lines}
+
+
+def environment() -> dict[str, str]:
+    """The variables both runs get, on top of the caller's.
+
+    The trees are copies without version-control metadata, so a build backend that reads the version
+    from them is given a placeholder instead: setuptools-scm and hatch-vcs by the first variable,
+    uv-dynamic-versioning by the second.
+    """
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    env.setdefault("SETUPTOOLS_SCM_PRETEND_VERSION", "0.0.0")
+    env.setdefault("UV_DYNAMIC_VERSIONING_BYPASS", "0.0.0")
+    return env
+
+
+def judge_reference(
+    status: int, junit: Path, expected_modules: list[str], deselected: set[str] | None = None
+) -> tuple[dict[str, str], list[str]]:
+    """The reference run's outcomes, with any problem that leaves nothing to judge against.
+
+    A module without results is a problem unless pytest deselected tests of it (*deselected*): then
+    the base branch's own settings leave it out.
+    """
     outcomes, problems = read_report(junit)
     if not problems:
         failed = sorted(key for key, outcome in outcomes.items() if outcome == "failed")
@@ -233,7 +279,7 @@ def judge_reference(status: int, junit: Path, expected_modules: list[str]) -> tu
                 f"the base branch's tests do not pass on the base branch itself (pytest status "
                 f"{status}): {_names(failed)}; fix the base branch first"
             )
-        missing = missing_modules(outcomes, expected_modules)
+        missing = missing_modules(outcomes, [m for m in expected_modules if m not in (deselected or set())])
         if missing:
             problems.append(f"the reference run has no results from base test module(s): {', '.join(missing)}")
     return outcomes, [f"reference run: {problem}" for problem in problems]
@@ -279,18 +325,18 @@ def run(base: Path, head: Path, work: Path) -> int:
     for tree in (reference, candidate):
         (tree / INI_NAME).write_text(ini)
 
-    # The trees are copies without version-control metadata, so a build backend that reads the
-    # version from them (hatch-vcs, setuptools-scm) is given a placeholder instead.
-    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    env.setdefault("SETUPTOOLS_SCM_PRETEND_VERSION", "0.0.0")
+    env = environment()
     print("reference run: the base branch's tests against the base branch's code", flush=True)
-    reference_status, reference_junit = run_pytest(reference, config, env)
+    (reference / f"{_PLUGIN_NAME}.py").write_text(_PLUGIN, encoding="utf-8")
+    with_plugin = {**config, "plugins": [*config["plugins"], _PLUGIN_NAME]}
+    reference_status, reference_junit = run_pytest(reference, with_plugin, env)
     # Read before the code under test runs: it can write to the reference tree, not to this memory.
-    reference_outcomes, problems = judge_reference(
-        reference_status, reference_junit, base_test_modules(base, config["protected"])
-    )
+    modules, deselected = base_test_modules(base, config["protected"]), deselected_modules(reference)
+    reference_outcomes, problems = judge_reference(reference_status, reference_junit, modules, deselected)
     if problems:
         return _report(problems)
+    for module in missing_modules(reference_outcomes, modules):
+        print(f"not run, since the base branch's pytest settings deselect its tests: {module}")
     print("candidate run: the base branch's tests against the code under test", flush=True)
     candidate_status, candidate_junit = run_pytest(candidate, config, env)
     return _report(judge_candidate(reference_outcomes, candidate_status, candidate_junit))

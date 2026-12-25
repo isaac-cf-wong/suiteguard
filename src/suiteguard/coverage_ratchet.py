@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -162,9 +161,7 @@ def measure(base: Path, head: Path, work: Path) -> tuple[int, dict[str, dict[str
     shutil.copy2(base / "pyproject.toml", work / COVERAGE_CONFIG)
     report = work / "coverage.json"
     arguments = [*config["pytest-args"], f"--cov-config={work / COVERAGE_CONFIG}", f"--cov-report=json:{report}"]
-    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    env.setdefault("SETUPTOOLS_SCM_PRETEND_VERSION", "0.0.0")
-    status, _ = base_tests.run_pytest(tree, {**config, "pytest-args": arguments}, env)
+    status, _ = base_tests.run_pytest(tree, {**config, "pytest-args": arguments}, base_tests.environment())
     try:
         document = json.loads(report.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError) as exc:

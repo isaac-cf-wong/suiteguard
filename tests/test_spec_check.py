@@ -108,6 +108,123 @@ def _edit(trees: tuple[Path, Path], relative: str, old: str, new: str) -> None:
 
 # --- each kind of item, and the unweakened change beside it ----------------------------------------
 
+#: Settings under which pytest leaves out the tests marked ``slow`` or ``gpu``.
+_LEFT_OUT = "[tool.pytest.ini_options]\naddopts = \"-m 'not slow and not gpu'\"\n"
+
+
+def _items_left_out(trees: tuple[Path, Path], settings: str = _LEFT_OUT) -> list[str]:
+    """The items where both sides have *settings* for pytest."""
+    for root in trees:
+        (root / "pyproject.toml").write_text(PYPROJECT + settings)
+    return spec_check.find_items(*trees, spec_check.load_config(tomllib.loads(PYPROJECT + settings)))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "where"),
+    [
+        ("{test}", "@pytest.mark.slow\n{test}", "test_grid"),
+        ("{test}", "@pytest.mark.gpu(reason='x')\n{test}", "test_grid"),
+        ("class TestSplit:", "@pytest.mark.slow\nclass TestSplit:", "TestSplit"),
+        ("import pytest\n", "import pytest\n\npytestmark = [pytest.mark.slow]\n", "<module>"),
+        ("{test}", "off = pytest.mark.slow\n\n\n@off\n{test}", "test_grid"),
+        ("{test}", "from pytest import mark as m\n\n\n@m.slow\n{test}", "test_grid"),
+        ("[1, 2, 3]", "[1, 2, pytest.param(3, marks=pytest.mark.slow)]", "test_grid"),
+    ],
+    ids=["decorator", "called", "class", "module", "alias", "imported-mark", "param"],
+)
+def test_a_mark_that_leaves_an_existing_test_out_is_an_item(
+    trees: tuple[Path, Path], old: str, new: str, where: str
+) -> None:
+    """Pytest deselects the test from then on, so nothing runs it."""
+    test = '@pytest.mark.parametrize("n", [1, 2, 3])'
+    _edit(trees, "tests/test_grid.py", old.format(test=test), new.format(test=test))
+    assert f"skip-added: tests/test_grid.py::{where}" in _items_left_out(trees)
+
+
+@pytest.mark.parametrize(
+    ("mark", "settings"),
+    [
+        ("fast", _LEFT_OUT),
+        ("slow", ""),
+        ("slow", '[tool.pytest.ini_options]\naddopts = "-m slow"\n'),
+        ("slow", _LEFT_OUT + '[tool.suiteguard.base-tests]\npytest-args = ["-m", "not gpu"]\n'),
+    ],
+    ids=["another-mark", "no-expression", "selected-by-it", "a-later-expression"],
+)
+def test_a_mark_that_leaves_a_test_in_is_not_an_item(trees: tuple[Path, Path], mark: str, settings: str) -> None:
+    """Only a mark that takes the test out of the run weakens anything."""
+    _edit(trees, "tests/test_grid.py", "class TestSplit:", f"@pytest.mark.{mark}\nclass TestSplit:")
+    assert _items_left_out(trees, settings) == []
+
+
+@pytest.mark.parametrize(
+    ("added", "items"),
+    [
+        ("@pytest.mark.slow\ndef test_long():\n    pass\n", []),
+        ("@pytest.mark.parametrize('n', [pytest.param(1, marks=pytest.mark.slow)])\ndef test_long(n):\n    pass\n", []),
+        ("def off():\n    return pytest.mark.slow\n", ["skip-added: tests/test_grid.py::off"]),
+        ("@pytest.mark.slow\nclass Base:\n    pass\n", ["skip-added: tests/test_grid.py::Base"]),
+        ("@pytest.mark.slow\ndef off():\n    pytest.skip()\n", ["skip-added: tests/test_grid.py::off"]),
+    ],
+    ids=["function", "case", "returned", "class", "skip-beside-a-mark"],
+)
+def test_a_mark_reaches_no_other_test_only_from_a_functions_decorators(
+    trees: tuple[Path, Path], added: str, items: list[str]
+) -> None:
+    """The module calls something unknown on import, so what is added to it is taken for a helper."""
+    for root in trees:
+        text = (root / "tests/test_grid.py").read_text()
+        (root / "tests/test_grid.py").write_text(text.replace("class TestSplit:", "np.seterr()\n\n\nclass TestSplit:"))
+    _edit(trees, "tests/test_grid.py", "class TestSplit:", f"{added}\n\nclass TestSplit:")
+    assert _items_left_out(trees) == items
+
+
+def test_the_documented_ways_to_leave_a_test_out_are_not_seen(trees: tuple[Path, Path]) -> None:
+    """A mark imported from the project's own modules, and one removed that ``-m`` selects by."""
+    _edit(trees, "tests/test_grid.py", "import pytest\n", "import pytest\nfrom marks import slow\n")
+    _edit(trees, "tests/test_grid.py", "class TestSplit:", "@slow\nclass TestSplit:")
+    assert _items_left_out(trees) == []
+    base = (trees[0] / "tests/test_grid.py").read_text()
+    (trees[1] / "tests/test_grid.py").write_text(base)
+    (trees[0] / "tests/test_grid.py").write_text(
+        base.replace("class TestSplit:", "@pytest.mark.unit\nclass TestSplit:")
+    )
+    assert _items_left_out(trees, '[tool.pytest.ini_options]\naddopts = "-m unit"\n') == []
+
+
+def test_a_new_test_with_a_mark_that_leaves_it_out_is_not_an_item(trees: tuple[Path, Path]) -> None:
+    """A test the pull request adds takes nothing away, whether or not it runs by default."""
+    added = "@pytest.mark.slow\ndef test_long() -> None:\n    assert True\n\n\nclass TestSplit:"
+    _edit(trees, "tests/test_grid.py", "class TestSplit:", added)
+    _write(trees[1], "tests/test_new.py", "import pytest\n\npytestmark = pytest.mark.gpu\n\n\ndef test_x(): ...\n")
+    assert _items_left_out(trees) == []
+
+
+@pytest.mark.parametrize(
+    ("addopts", "marks"),
+    [
+        ("\"-m 'not slow'\"", {"slow"}),
+        ('["-q", "-m", "not slow and not (gpu or a.b-c)"]', {"slow", "gpu", "a.b-c"}),
+        ("\"-m 'unit and not not fast'\"", set()),
+        ("\"-m 'not device(kind=1) or notable'\"", {"device"}),
+        ('["-mnot slow", "-n", "4"]', {"slow"}),
+        ("\"-m 'not slow' -m 'not gpu'\"", {"gpu"}),
+        ("\"-m ''\"", set()),
+        ('"--maxfail 1"', set()),
+    ],
+)
+def test_the_marks_left_out_are_those_under_a_not(addopts: str, marks: set[str]) -> None:
+    """The last ``-m`` counts, and a double ``not`` cancels out."""
+    for table in ("tool.pytest.ini_options", "tool.pytest"):
+        assert spec_check.left_out_marks(tomllib.loads(f"[{table}]\naddopts = {addopts}\n")) == marks
+
+
+@pytest.mark.parametrize("addopts", ['["-m"]', '["-m", "not (slow"]'], ids=["no-value", "malformed"])
+def test_an_unreadable_mark_expression_is_an_error(addopts: str) -> None:
+    """Pytest refuses it too, so there is no run to compare with."""
+    with pytest.raises(spec_check.UsageError, match="-m expression"):
+        spec_check.left_out_marks(tomllib.loads(f"[tool.pytest.ini_options]\naddopts = {addopts}\n"))
+
 
 def test_an_unchanged_tree_has_no_items(trees: tuple[Path, Path]) -> None:
     """An unchanged tree has no items."""

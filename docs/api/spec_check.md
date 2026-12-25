@@ -284,6 +284,13 @@ A function under the test directories, or the module itself (`<module>`), has
 more skips: `skip`, `skipif`, `xfail` or `importorskip` from pytest or unittest,
 as a marker or a call.
 
+A mark that takes a test out of the run counts as a skip too. With
+`-m "not slow"` in the base branch's pytest settings, that is `pytest.mark.slow`
+on a test, its class or its module (`pytestmark`), or on a case
+(`pytest.param(..., marks=...)`). The marks are the names under a `not` in the
+last `-m` of `addopts` followed by the `pytest-args` of
+[`[tool.suiteguard.base-tests]`](base_tests.md#configure-it).
+
 A skip in a **new test** is not an item, since it takes nothing away. That
 covers:
 
@@ -291,6 +298,9 @@ covers:
   one pytest collects tests from by its default names: `test_*` functions and
   `Test*` classes, in `test_*.py` or `*_test.py`;
 - the module level of a test module the pull request adds.
+
+A mark in the decorators of a function the pull request adds is not an item
+either, whatever the function: it reaches no other test.
 
 Anything else the pull request adds can skip existing tests, so a skip in it
 **is** an item: a fixture, helper or hook, a function nested in another, a
@@ -305,6 +315,11 @@ Skips are found under whatever name they were imported or assigned as:
 `off = pytest.skip`. Names are followed without regard to scope or order, so
 reusing such a name for something else can report a skip that is not one. It
 cannot hide one.
+
+**Not seen,** although it takes a test out of the run:
+
+- a mark imported from a module of the project (`from marks import slow`);
+- a mark removed, where the `-m` expression selects by it (`-m unit`).
 
 </details>
 
