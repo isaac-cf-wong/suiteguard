@@ -4025,14 +4025,14 @@ def test_an_item_that_is_not_named_still_forbids_code(
 
 def test_a_named_file_covers_no_other_file(trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     """Only the files its own pattern matches."""
-    _with_code(trees, "tests/references/*.json", files=("tests/references/*.json", ".github/workflows/ci.yml"))
+    _with_code(trees, "tests/references/*.json", files=("tests/references/*.json", ".pre-commit-config.yaml"))
     _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
     _write(trees[1], REFERENCE, "{}\n")
-    _write(trees[1], ".github/workflows/ci.yml", WORKFLOW + "            - run: true\n")
-    workflow = "setting-changed: .github/workflows/ci.yml"
-    status, error = _verdict(trees, capsys, f"setting-changed: {REFERENCE}", workflow)
+    _write(trees[1], ".pre-commit-config.yaml", PRE_COMMIT + "          - id: ruff-format\n")
+    other = "setting-changed: .pre-commit-config.yaml"
+    status, error = _verdict(trees, capsys, f"setting-changed: {REFERENCE}", other)
     assert status == 1
-    assert error.endswith(f"not allowed with code: {workflow}\n")
+    assert error.endswith(f"not allowed with code: {other}\n")
 
 
 @pytest.mark.parametrize("entry", ["setting-changed", ".github/workflows/*.yml"])
