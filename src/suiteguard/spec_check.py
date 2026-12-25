@@ -1,9 +1,10 @@
-"""Check that a pull request declares every way it weakens the checks, and changes no code with them.
+"""Check that a pull request declares every way it weakens the checks, apart from code changes.
 
 The base branch is compared with the code under test, and each weakening (a removed test or assertion,
 an added skip, a raised tolerance, a relaxed setting, ...) is an item, for example ``assert-removed:
 tests/test_grid.py::test_split``. An item must be declared in the spec-change record, in a pull request
-that changes no code. Files are only read: nothing from either checkout is imported or run.
+that changes no code unless the ``with-code`` setting names the item. Files are only read: nothing from
+either checkout is imported or run.
 
 docs/api/spec_check.md says what each kind of item covers, what is not seen, and how to configure the
 check. Keep it in step with this module. It is published at
@@ -28,6 +29,7 @@ import sys
 import tokenize
 import tomllib
 from collections import Counter
+from collections.abc import Set as AbstractSet
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, NoReturn
 
@@ -45,7 +47,28 @@ DEFAULT_CONFIG: dict[str, object] = {
     "files": [".pre-commit-config.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml"],
     "checkers": [],
     "dependencies": ["dependency-groups", "project.optional-dependencies"],
+    "with-code": [],
 }
+
+#: Every kind of item, as ``with-code`` may name it.
+KINDS = frozenset(
+    {
+        "test-removed",
+        "assert-removed",
+        "assert-weakened",
+        "raises-replaced",
+        "cases-removed",
+        "skip-added",
+        "hook-changed",
+        "tolerance-loosened",
+        "suppression-added",
+        "coverage-lowered",
+        "checker-changed",
+        "setting-changed",
+        "dependency-removed",
+        "dependency-narrowed",
+    }
+)
 
 #: suiteguard's own settings, watched whatever ``settings`` lists: they decide how later pull requests
 #: are judged.
@@ -55,7 +78,7 @@ _OWN_SETTINGS = (
     "tool.suiteguard.coverage",
 )
 
-_LIST_KEYS = ("src", "tests", "settings", "files", "checkers", "dependencies")
+_LIST_KEYS = ("src", "tests", "settings", "files", "checkers", "dependencies", "with-code")
 
 #: Names of pytest/unittest attributes that skip or expect failure.
 _SKIPS = frozenset({"skip", "skipif", "xfail", "importorskip", "skipIf", "skipUnless", "expectedFailure"})
@@ -154,6 +177,12 @@ def load_config(pyproject: dict) -> dict:
         elif not isinstance(value, str):
             raise UsageError(f"[tool.suiteguard.spec] {key} must be a string")
         config[key] = value
+    unknown = set(config["with-code"]) - KINDS - set(config["files"])
+    if unknown:
+        raise UsageError(
+            "[tool.suiteguard.spec] with-code names neither a kind of item nor an entry of 'files': "
+            + ", ".join(map(repr, sorted(unknown)))
+        )
     config["coverage-baseline"] = coverage_baseline(pyproject)
     config["left-out-marks"] = left_out_marks(pyproject)
     return config
@@ -2480,8 +2509,7 @@ def _replacement_items(base: Path, head: Path, tests: list[str]) -> set[str]:
     replacement puts in place, and when it runs, may be set in any of them. A module removed counts
     as changed. A module is matched by its file name (a package by its directory), so two of the
     same name are not told apart: that can only report more. Modules under the source directories
-    are not followed: an item must be declared in a pull request that changes no code, which a
-    change there could never be.
+    are not followed.
     """
     head_files = _python_files(head, tests) | _conftest_files(head, tests)
     base_files = _python_files(base, tests) | _conftest_files(base, tests)
@@ -2885,6 +2913,34 @@ def find_items(base: Path, head: Path, config: dict) -> list[str]:
     return sorted(items)
 
 
+def items_with_code(base: Path, head: Path, items: list[str], config: dict) -> set[str]:
+    """The *items* that ``with-code`` lets a pull request declare together with code changes.
+
+    An entry names a kind, or an entry of ``files`` and so the ``setting-changed: <file>`` items of the
+    files it matches on either side. Never among them, since they decide how later pull requests are
+    judged: the items of files in the workflow directory, whichever workflow runs suiteguard, and those of
+    ``pyproject.toml`` when suiteguard's own settings in it change, tables that are added included.
+    """
+    kinds, patterns = KINDS & set(config["with-code"]), set(config["with-code"]) & set(config["files"])
+    files = {
+        path.relative_to(root).as_posix() for root in (base, head) for entry in patterns for path in root.glob(entry)
+    }
+    # A file named exactly like one of these items does not cover it.
+    tables = {f"setting-changed: pyproject.toml [{table}]" for table in (*config["settings"], *_OWN_SETTINGS)}
+    named = {f"setting-changed: {file}" for file in files} - tables
+    before, after = read_toml(base / "pyproject.toml"), read_toml(head / "pyproject.toml")
+    never = set()
+    if any(_lookup(before, table) != _lookup(after, table) for table in _OWN_SETTINGS):
+        never = {"setting-changed: pyproject.toml", *tables}
+    workflows = f"{PurePosixPath(_WORKFLOWS).parent}/"
+    return {
+        item
+        for item in items
+        for kind, _, place in [item.partition(": ")]
+        if (kind in kinds or item in named) and item not in never and not place.startswith(workflows)
+    }
+
+
 def code_changes(base: Path, head: Path, directories: list[str]) -> list[str]:
     """Files under *directories* whose code differs; Python files are compared by syntax tree."""
     labels: set[str] = set()
@@ -2912,8 +2968,17 @@ def read_record(path: Path) -> list[dict[str, str]]:
     return entries
 
 
-def judge(items: list[str], changed_code: list[str], base_record: list[dict], head_record: list[dict]) -> list[str]:
-    """Problems with a pull request, given its items, its code changes and both records."""
+def judge(
+    items: list[str],
+    changed_code: list[str],
+    base_record: list[dict],
+    head_record: list[dict],
+    with_code: AbstractSet[str] = frozenset(),
+) -> list[str]:
+    """Problems with a pull request, given its items, its code changes and both records.
+
+    *with_code* are the items that may come with code changes, once declared.
+    """
     if head_record[: len(base_record)] != base_record:
         return ["the spec-change record may only gain entries: those on the base branch must stay as they are"]
     declared = [entry["item"] for entry in head_record[len(base_record) :]]
@@ -2927,11 +2992,15 @@ def judge(items: list[str], changed_code: list[str], base_record: list[dict], he
     absent = sorted(set(declared) - set(items))
     if absent:
         problems.append("declared in the spec-change record but not in this change: " + "; ".join(absent))
-    if (items or declared) and changed_code:
-        problems.append(
+    alone = sorted({*items, *declared} - with_code)
+    if alone and changed_code:
+        problem = (
             "a change that weakens the checks must not also change code; split it into two pull requests "
             f"(code changed: {', '.join(changed_code)})"
         )
+        if with_code:  # some items may stay: say which may not
+            problem += f"; not allowed with code: {'; '.join(alone)}"
+        problems.append(problem)
     return problems
 
 
@@ -2979,7 +3048,8 @@ def run(base: Path, head: Path) -> int:
     items = find_items(base, head, config)
     changed = code_changes(base, head, config["src"])
     record = config["record"]
-    problems = judge(items, changed, read_record(base / record), read_record(head / record))
+    with_code = items_with_code(base, head, items, config)
+    problems = judge(items, changed, read_record(base / record), read_record(head / record), with_code)
     for item in items:
         print(f"item: {item}")
     for problem in problems:

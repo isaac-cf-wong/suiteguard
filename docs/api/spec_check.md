@@ -1,7 +1,8 @@
 ---
 title: Spec check
 description:
-    Every weakening of the checks is declared, and changes no code with it.
+    Every weakening of the checks is declared, and changes no code with it
+    unless the project allows that.
 ---
 
 Tests and check settings pin down behaviour. A pull request can loosen that pin:
@@ -17,7 +18,8 @@ change as an **item**, for example
 - **Every added entry is true.** It names an item the pull request contains.
 - **No code changes with an item.** In a pull request with any item, the Python
   files under the source directories parse to the same syntax tree on both sides
-  (comments and formatting may differ), and no other file there changes.
+  (comments and formatting may differ), and no other file there changes. A
+  project can [exempt some items](#let-an-item-come-with-code) from this.
 - **The record only gains entries.** Those already on the base branch stay as
   they are.
 
@@ -57,6 +59,47 @@ item = "assert-removed: tests/test_grid.py::test_split"
 reason = "The split no longer rounds; test_split_floor pins the new rule."
 ```
 
+## Let an item come with code
+
+Some items cannot be split from the code they belong to: a `# noqa` on a new
+line, or reference values that a required test compares with the code's output.
+`with-code` names the ones that a pull request may declare together with code
+changes:
+
+```toml
+[tool.suiteguard.spec]
+files = ["tests/references/*.json"]
+with-code = ["suppression-added", "tests/references/*.json"]
+```
+
+An entry is one of:
+
+- **a kind of item**, such as `suppression-added`. It covers every item of that
+  kind;
+- **an entry of `files`**, written exactly as it is there. It covers the item
+  `setting-changed: <file>` of each file it matches, before or after the change.
+  The tables of `pyproject.toml` are items of their own
+  (`setting-changed: pyproject.toml [<table>]`), which only the kind
+  `setting-changed` covers, even where a file is named exactly like one.
+
+Any other entry ends the check with an error. The items still have to be
+declared, and one item that is not covered is enough to forbid code changes in
+the pull request.
+
+**What it gives up:** a covered change no longer stands in a pull request of its
+own, so a defect and the change that hides it can arrive together. Only the
+declaration, and whoever reviews it, is left to catch that. Name a file rather
+than `setting-changed`, and leave out the kinds that decide whether a wrong
+result is noticed: `test-removed`, `assert-removed`, `assert-weakened`,
+`raises-replaced`, `cases-removed` and `tolerance-loosened`.
+
+Two things are never covered, whatever `with-code` names, since they decide how
+later pull requests are judged:
+
+- the items of files in `.github/workflows`;
+- the `setting-changed` items of the top-level `pyproject.toml`, in a pull
+  request that changes the settings of suiteguard itself.
+
 ## Configure it
 
 The settings come from the base branch's `pyproject.toml`, so a pull request
@@ -81,6 +124,7 @@ files = [
 ]
 checkers = []
 dependencies = ["dependency-groups", "project.optional-dependencies"]
+with-code = []
 ```
 
 | Setting        | Meaning                                                                           |
@@ -92,6 +136,7 @@ dependencies = ["dependency-groups", "project.optional-dependencies"]
 | `files`        | other configuration files to watch, once the base branch has them                 |
 | `checkers`     | the project's own check scripts, such as `scripts/check_units.py`                 |
 | `dependencies` | tables whose groups or extras are watched for lost packages                       |
+| `with-code`    | items that may [come with code](#let-an-item-come-with-code) once declared        |
 
 ## Run it
 
@@ -264,8 +309,7 @@ package by its directory), which can only report more.
 - a module loaded other than by an import statement or as a `conftest.py`;
 - a value read from a file that is not Python;
 - a replacement made, or a value taken, outside the test directories. A module
-  under the source directories is not followed, since an item must be declared
-  in a pull request that changes no code.
+  under the source directories is not followed, whatever `with-code` names.
 
 </details>
 

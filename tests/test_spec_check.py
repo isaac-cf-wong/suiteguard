@@ -3949,6 +3949,218 @@ def test_judge_fails_an_item_declared_twice() -> None:
     assert spec_check.judge([ITEM], [], [], [entry, entry]) == [f"declared more than once: {ITEM}"]
 
 
+# --- items that may come with code -----------------------------------------------------------------
+
+REFERENCE = "tests/references/run.json"
+OWN_WORKFLOW = WORKFLOW + "            - uses: owner/suiteguard@d23441a48e516b6c34aea4fa41551a30e30af803\n"
+
+
+def _with_code(trees: tuple[Path, ...], *entries: str, files: tuple[str, ...] = ("tests/references/*.json",)) -> None:
+    """Write settings with these ``with-code`` entries, a reference file and suiteguard's workflow to both trees."""
+    settings = f"[tool.suiteguard.spec]\nfiles = {json.dumps(files)}\nwith-code = {json.dumps(entries)}\n"
+    for root in trees:
+        _write(root, "pyproject.toml", PYPROJECT.replace("[tool.suiteguard.spec]\n", settings))
+        _write(root, REFERENCE, '{"peak": 1.0}\n')
+        _write(root, ".github/workflows/checks.yml", OWN_WORKFLOW)
+
+
+def _verdict(trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], *declared: str) -> tuple[int, str]:
+    """The exit status and errors of the check, with these items declared."""
+    base, head = trees
+    entries = "".join(f'[[change]]\nitem = "{item}"\nreason = "why"\n' for item in declared)
+    _write(head, "tests/spec_changes.toml", entries)
+    _write(base, "tests/spec_changes.toml", "")
+    status = spec_check.main(["--base", str(base), "--head", str(head)])
+    return status, capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("entry", "files", "item"),
+    [
+        (
+            "suppression-added",
+            {"src/pkg/__init__.py": "VALUE = 2  # noqa: E501, F401\n"},
+            "suppression-added: src/pkg/__init__.py",
+        ),
+        (
+            "tests/references/*.json",
+            {"src/pkg/__init__.py": "VALUE = 2\n", REFERENCE: '{"peak": 2.0}\n'},
+            f"setting-changed: {REFERENCE}",
+        ),
+    ],
+)
+def test_a_named_item_may_come_with_code_once_declared(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], entry: str, files: dict[str, str], item: str
+) -> None:
+    """By its kind or its file. It fails undeclared, and declared where the base branch does not name it."""
+    _with_code(trees, entry)
+    for relative, text in files.items():
+        _write(trees[1], relative, text)
+    assert _verdict(trees, capsys, item) == (0, "")
+    status, error = _verdict(trees, capsys)
+    assert (status, error) == (
+        1,
+        f"error: weakens the checks without declaring it in the spec-change record: {item}\n",
+    )
+    _with_code((trees[0],))
+    status, error = _verdict(trees, capsys, item)
+    assert status == 1
+    assert "must not also change code" in error
+
+
+def test_an_item_that_is_not_named_still_forbids_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Beside a named one too, and the message says which item it is."""
+    _with_code(trees, "suppression-added")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2  # noqa\n")
+    _edit(trees, "tests/test_grid.py", "    assert n > 0\n", "")
+    named = "suppression-added: src/pkg/__init__.py"
+    status, error = _verdict(trees, capsys, ITEM, named)
+    assert status == 1
+    assert error.endswith(f"(code changed: src/pkg/__init__.py); not allowed with code: {ITEM}\n")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 1  # noqa\n")
+    assert _verdict(trees, capsys, ITEM, named) == (0, "")
+
+
+def test_a_named_file_covers_no_other_file(trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    """Only the files its own pattern matches."""
+    _with_code(trees, "tests/references/*.json", files=("tests/references/*.json", ".pre-commit-config.yaml"))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    _write(trees[1], REFERENCE, "{}\n")
+    _write(trees[1], ".pre-commit-config.yaml", PRE_COMMIT + "          - id: ruff-format\n")
+    other = "setting-changed: .pre-commit-config.yaml"
+    status, error = _verdict(trees, capsys, f"setting-changed: {REFERENCE}", other)
+    assert status == 1
+    assert error.endswith(f"not allowed with code: {other}\n")
+
+
+@pytest.mark.parametrize("entry", ["setting-changed", ".github/workflows/*.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "checks.yml"])
+@pytest.mark.parametrize("text", ["on: push\n", None])
+def test_a_workflow_never_comes_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], entry: str, name: str, text: str | None
+) -> None:
+    """Named by its kind or by its file, changed or removed, and whether it runs suiteguard or not."""
+    _with_code(trees, entry, files=(".github/workflows/*.yml",))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    path = trees[1] / ".github/workflows" / name
+    path.unlink() if text is None else path.write_text(text)
+    status, error = _verdict(trees, capsys, f"setting-changed: .github/workflows/{name}")
+    assert status == 1
+    assert error.startswith("error: a change that weakens the checks must not also change code")
+
+
+def test_a_named_configuration_file_may_be_added_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """It is an item when it is added, so its entry covers it although the base branch does not have it."""
+    _with_code(trees, "ruff.toml", files=("ruff.toml",))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    _write(trees[1], "ruff.toml", "line-length = 200\n")
+    assert _verdict(trees, capsys, "setting-changed: ruff.toml") == (0, "")
+
+
+def test_naming_pyproject_toml_does_not_cover_its_tables(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """They are items of their own, which the kind covers and a file named like one does not."""
+    _write(trees[1], "pyproject.toml [tool.ruff]", "")
+    table, whole = "setting-changed: pyproject.toml [tool.ruff]", "setting-changed: pyproject.toml"
+    for entry, expected in (("pyproject.toml*", 1), ("setting-changed", 0)):
+        _with_code(trees, entry, files=("pyproject.toml*",))
+        _edit(trees, "pyproject.toml", "line-length = 120", "line-length = 200")
+        _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+        status, error = _verdict(trees, capsys, table, whole)
+        assert status == expected
+        assert error.endswith(f"not allowed with code: {table}\n") == bool(expected)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pyproject.toml [notes].txt",
+        "pyproject.toml [tool.ruff] extra",
+        pytest.param("a: b.txt", marks=pytest.mark.skipif(os.name == "nt", reason="no colon in a name on Windows")),
+    ],
+)
+def test_a_named_file_with_an_odd_name_is_covered(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """Only a name that is a table's item to the letter is taken for the table."""
+    _with_code(trees, "*[: ]*", files=("*[: ]*",))
+    _write(trees[0], name, "")
+    _write(trees[1], name, "changed")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    assert _verdict(trees, capsys, f"setting-changed: {name}") == (0, "")
+
+
+@pytest.mark.parametrize(("own", "expected"), [("coverage]\nfloor = 1.0", 1), ("other]\nfloor = 1.0", 0)])
+@pytest.mark.parametrize(("entry", "settings"), [("pyproject.toml", []), ("setting-changed", ["tool.suiteguard"])])
+def test_adding_settings_of_suiteguard_never_comes_with_code(  # noqa: PLR0913, PLR0917 - the cases are the point
+    trees: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+    settings: list[str],
+    own: str,
+    expected: int,
+) -> None:
+    """A table that the base branch lacks is no item by itself, but the file or the table around it may be."""
+    files = ("pyproject.toml",) if entry == "pyproject.toml" else ()
+    _with_code(trees, entry, files=files)
+    for root in trees:
+        text = (root / "pyproject.toml").read_text()
+        text = text.replace("[tool.suiteguard.spec]\n", f"[tool.suiteguard.spec]\nsettings = {json.dumps(settings)}\n")
+        (root / "pyproject.toml").write_text(text)
+    with (trees[1] / "pyproject.toml").open("a") as file:
+        file.write(f"\n[tool.suiteguard.{own}\n")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    item = "setting-changed: pyproject.toml" + (" [tool.suiteguard]" if settings else "")
+    assert _verdict(trees, capsys, item)[0] == expected
+
+
+def test_a_check_script_among_the_workflows_never_comes_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whatever the kind of the item."""
+    _with_code(trees, "checker-changed")
+    script = ".github/workflows/check.py"
+    for root, text in zip(trees, ("A = 1\n", "A = 2\n"), strict=True):
+        _write(root, script, text)
+        settings = (root / "pyproject.toml").read_text()
+        (root / "pyproject.toml").write_text(settings.replace('"scripts/spec_check.py"', f'"{script}"'))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    status, error = _verdict(trees, capsys, f"checker-changed: {script}")
+    assert status == 1
+    assert "must not also change code" in error
+
+
+def test_with_code_is_read_from_the_base_branch_and_a_change_of_it_stands_alone(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pull request cannot allow itself an item, nor change the setting together with code."""
+    _with_code(trees, "suppression-added", "setting-changed")
+    _with_code((trees[1],), "suppression-added", "setting-changed", "assert-removed")
+    own, named = "setting-changed: pyproject.toml [tool.suiteguard.spec]", "suppression-added: src/pkg/__init__.py"
+    assert _verdict(trees, capsys, own) == (0, "")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2  # noqa\n")
+    _edit(trees, "tests/test_grid.py", "    assert n > 0\n", "")
+    status, error = _verdict(trees, capsys, own, named, ITEM)
+    assert status == 1
+    assert error.endswith(f"not allowed with code: {ITEM}; {own}\n")
+
+
+@pytest.mark.parametrize("entry", ["suppressions-added", "tests/references/run.json", "*", ""])
+def test_with_code_names_a_kind_or_an_entry_of_files(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], entry: str
+) -> None:
+    """Anything else would silently cover nothing."""
+    _with_code(trees, "suppression-added", entry)
+    status, error = _verdict(trees, capsys)
+    assert status == 2
+    assert error.endswith(f"names neither a kind of item nor an entry of 'files': {entry!r}\n")
+
+
 # --- inputs ----------------------------------------------------------------------------------------
 
 

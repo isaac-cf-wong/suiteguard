@@ -79,7 +79,7 @@ def test_every_kind_of_item_has_its_section_and_its_row() -> None:
     rows = re.findall(r"^\| \[`([a-z-]+)`\]\(#([a-z-]+)\) ", page, flags=re.MULTILINE)
     assert [title for title, _ in sections] == [form for _, form in sections]
     assert [name for name, _ in rows] == [target for _, target in rows] == [title for title, _ in sections]
-    assert {name for name, _ in rows} == {_written_kind(item) for item in _written_items()}
+    assert {name for name, _ in rows} == {_written_kind(item) for item in _written_items()} == spec_check.KINDS
 
 
 def test_every_item_is_written_with_its_kind() -> None:
