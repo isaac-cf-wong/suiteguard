@@ -18,6 +18,12 @@ It passes only if:
 A run that ends early fails the check as well, because its report is missing or
 incomplete.
 
+Every test file of the base branch must have results on the base branch itself,
+or nothing vouches for it. The exception is a file that pytest deselects tests
+of, because of the `-m` or `-k` in the base branch's settings, say: those tests
+are not part of this check, and the output names each file left out that way. A
+file that `--ignore` keeps from being collected still fails.
+
 ## How it works
 
 1. **The base branch's tests run against the base branch's own code**, as a
@@ -36,6 +42,11 @@ In the work tree:
 - No `conftest.py` is taken from the code under test, under a protected
   directory or in any directory above one, since its hooks would apply to the
   base tests too.
+
+The trees have no version-control metadata. A project that reads its version
+from it with setuptools-scm, hatch-vcs or uv-dynamic-versioning is built as
+version 0.0.0, unless `SETUPTOOLS_SCM_PRETEND_VERSION` or
+`UV_DYNAMIC_VERSIONING_BYPASS` is set.
 
 In both runs, pytest is configured from the base branch's
 `[tool.pytest.ini_options]`. Plugin autoloading is switched off, so only the
@@ -59,6 +70,12 @@ pytest-args = []
 | `plugins`     | `[]`        | pytest plugins to load; no other plugin is loaded |
 | `sync-args`   | `[]`        | extra arguments to `uv sync`                      |
 | `pytest-args` | `[]`        | extra arguments to pytest                         |
+
+A long suite can run in parallel with
+[pytest-xdist](https://pytest-xdist.readthedocs.io/), if it is among the
+project's development dependencies: add `"xdist.plugin"` to `plugins` and
+`["-n", "4", "--dist", "worksteal"]` to `pytest-args`. The coverage check uses
+both as well.
 
 pytest's own settings are read from `[tool.pytest.ini_options]` only, not from
 `pytest.ini`, `tox.ini`, `setup.cfg` or pytest 9's `[tool.pytest]`.

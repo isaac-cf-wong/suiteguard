@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -364,3 +366,87 @@ def test_run_resolves_a_symlinked_work_directory_into_a_checkout(trees: tuple[Pa
     with pytest.raises(ValueError, match="must not be inside the checkout"):
         base_tests.run(base, head, link / "work")
     assert not (head / "work").exists()
+
+
+# --- tests that pytest's settings leave out ------------------------------------------------------
+
+
+@pytest.fixture
+def real_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the trees' tests with this environment's pytest instead of one uv builds for them."""
+    run = subprocess.run
+
+    def here(command: list[str], **options: object) -> subprocess.CompletedProcess:
+        if command[:2] == ["uv", "sync"]:
+            return subprocess.CompletedProcess(command, 0)
+        assert command[:4] == ["uv", "run", "--no-sync", "python"]
+        return run([sys.executable, *command[4:]], **options)
+
+    monkeypatch.setattr(base_tests.subprocess, "run", here)
+
+
+def _marked_project(tmp_path: Path, workers: list[str]) -> Path:
+    """A project whose settings leave the tests marked ``slow`` out, one test file holding only such tests."""
+    root = tmp_path / "project"
+    lines = ["[tool.pytest.ini_options]", "addopts = \"-m 'not slow'\"", 'markers = ["slow"]']
+    if workers:
+        lines += ["[tool.suiteguard.base-tests]", 'plugins = ["xdist.plugin"]', f"pytest-args = {workers}"]
+    _write(root, "pyproject.toml", "\n".join(lines))
+    _write(root, "tests/test_fast.py", "def test_a(): pass\n\ndef test_b(): pass\n")
+    slow = "import pytest\n\npytestmark = pytest.mark.slow\n\ndef test_c(): raise AssertionError\n"
+    _write(root, "tests/end/test_slow.py", slow)
+    return root
+
+
+@pytest.mark.usefixtures("real_pytest")
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["one-process", "workers"])
+def test_a_file_pytest_deselects_needs_no_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], workers: list[str]
+) -> None:
+    """The base branch's own settings leave it out, which the output says."""
+    root = _marked_project(tmp_path, workers)
+    assert base_tests.run(root, root, tmp_path / "work") == 0
+    printed = capsys.readouterr()
+    assert "deselect its tests: tests.end.test_slow\n" in printed.out
+    assert "test_fast" not in printed.out
+    assert not (tmp_path / "work/candidate/base_tests_deselected.py").exists()
+
+
+@pytest.mark.usefixtures("real_pytest")
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["one-process", "workers"])
+def test_a_file_without_results_that_pytest_did_not_deselect_still_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], workers: list[str]
+) -> None:
+    """A file with nothing to collect cannot vouch for the code, whatever else is deselected."""
+    root = _marked_project(tmp_path, workers)
+    _write(root, "tests/end/test_empty.py", "def helper(): pass\n")
+    assert base_tests.run(root, root, tmp_path / "work") == 1
+    assert capsys.readouterr().err == (
+        "error: reference run: the reference run has no results from base test module(s): tests.end.test_empty\n"
+    )
+
+
+def test_the_runs_get_a_placeholder_for_a_version_read_from_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The trees have no git metadata, so each version tool is given a value, unless the caller set one."""
+    names = ("SETUPTOOLS_SCM_PRETEND_VERSION", "UV_DYNAMIC_VERSIONING_BYPASS")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    assert [base_tests.environment()[name] for name in names] == ["0.0.0", "0.0.0"]
+    for name in names:
+        monkeypatch.setenv(name, "1.2.3")
+    assert [base_tests.environment()[name] for name in names] == ["1.2.3", "1.2.3"]
+
+
+def test_both_runs_get_that_environment(trees: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The project is built once in each tree."""
+    base, head, work = trees
+    seen: list[dict] = []
+
+    def fake(tree: Path, config: dict, env: dict) -> tuple[int, Path]:
+        seen.append(env)
+        cases = "".join(f'<testcase classname="{m}" name="x"/>' for m in base_tests.base_test_modules(base, ["tests"]))
+        return 0, _junit(tree / "j.xml", cases)
+
+    monkeypatch.setattr(base_tests, "run_pytest", fake)
+    assert base_tests.run(base, head, work) == 0
+    assert seen == [base_tests.environment()] * 2

@@ -205,6 +205,7 @@ def test_measure_runs_the_heads_tests_with_the_bases_settings(tmp_path: Path, mo
     config = tmp_path / "work" / coverage_ratchet.COVERAGE_CONFIG
     assert f"--cov-config={config}" in call["args"]
     assert config.read_text() == PYPROJECT
+    assert call["env"] == base_tests.environment()
     assert call["env"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
 
 
