@@ -2917,19 +2917,21 @@ def items_with_code(base: Path, head: Path, items: list[str], config: dict) -> s
     """The *items* that ``with-code`` lets a pull request declare together with code changes.
 
     An entry names a kind, or an entry of ``files`` and so the ``setting-changed: <file>`` items of the
-    files it matches on either side. suiteguard's own settings and the workflows that name it are never
-    among them, since they decide how later pull requests are judged. Any mention counts, before or after
-    the change: YAML can write the step that runs the action in more ways than a pattern would find.
+    files it matches on either side. suiteguard's own settings and the workflows are never among them,
+    since they decide how later pull requests are judged. That holds for every workflow, as one that runs
+    suiteguard cannot be told from the others for certain.
     """
-    entries = config["with-code"]
-    named, own = set(), {f"setting-changed: pyproject.toml [{table}]" for table in _OWN_SETTINGS}
-    for root in (base, head):
-        for entry in set(entries) & set(config["files"]):
-            named |= {f"setting-changed: {path.relative_to(root).as_posix()}" for path in root.glob(entry)}
-        for path in root.glob(_WORKFLOWS):
-            if path.is_file() and "suiteguard" in path.read_text(encoding="utf-8", errors="replace").lower():
-                own.add(f"setting-changed: {path.relative_to(root).as_posix()}")
-    return {item for item in items if item in named or item.partition(": ")[0] in entries} - own
+    kinds, patterns = KINDS & set(config["with-code"]), set(config["with-code"]) & set(config["files"])
+    files = {
+        path.relative_to(root).as_posix() for root in (base, head) for entry in patterns for path in root.glob(entry)
+    }
+    # A file may be named like a table of pyproject.toml, "pyproject.toml [tool.ruff]": it does not cover it.
+    named = {f"setting-changed: {file}" for file in files if not file.startswith("pyproject.toml [")}
+    never = tuple(f"setting-changed: pyproject.toml [{table}]" for table in _OWN_SETTINGS)
+    never += (f"setting-changed: {PurePosixPath(_WORKFLOWS).parent}/",)
+    return {item for item in items if item in named or item.partition(": ")[0] in kinds} - {
+        item for item in items if item.startswith(never)
+    }
 
 
 def code_changes(base: Path, head: Path, directories: list[str]) -> list[str]:

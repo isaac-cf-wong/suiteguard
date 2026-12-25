@@ -93,11 +93,9 @@ than `setting-changed`, and leave out the kinds that decide whether a wrong
 result is noticed: `test-removed`, `assert-removed`, `assert-weakened`,
 `raises-replaced`, `cases-removed` and `tolerance-loosened`.
 
-Two things are never covered, since they decide how later pull requests are
-judged: the settings of suiteguard itself, and a workflow in `.github/workflows`
-whose text names suiteguard, before or after the change. A workflow that runs it
-only through another file, such as an action of the project's own, is not
-recognised.
+Two things are never covered, whatever `with-code` names, since they decide how
+later pull requests are judged: the settings of suiteguard itself, and the files
+in `.github/workflows`.
 
 ## Configure it
 
