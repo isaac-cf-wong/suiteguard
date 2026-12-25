@@ -4076,7 +4076,14 @@ def test_naming_pyproject_toml_does_not_cover_its_tables(
         assert error.endswith(f"not allowed with code: {table}\n") == bool(expected)
 
 
-@pytest.mark.parametrize("name", ["pyproject.toml [notes].txt", "pyproject.toml [tool.ruff] extra", "a: b.txt"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pyproject.toml [notes].txt",
+        "pyproject.toml [tool.ruff] extra",
+        pytest.param("a: b.txt", marks=pytest.mark.skipif(os.name == "nt", reason="no colon in a name on Windows")),
+    ],
+)
 def test_a_named_file_with_an_odd_name_is_covered(
     trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
