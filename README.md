@@ -142,7 +142,9 @@ item = "assert-removed: tests/test_grid.py::test_split"
 reason = "The split no longer rounds; the new behaviour is pinned by test_split_floor."
 ```
 
-Entries are only ever added.
+Entries are only ever added. A project can let some items, such as a suppression
+comment on new code, come with code changes once they are declared: see
+[Let an item come with code](https://isaac-cf-wong.com/suiteguard/api/spec_check/#let-an-item-come-with-code).
 [Spec check](https://isaac-cf-wong.com/suiteguard/api/spec_check/) describes
 every kind of item, with what each does and does not see.
 

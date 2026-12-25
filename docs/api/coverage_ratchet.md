@@ -25,7 +25,8 @@ It passes only if:
 
 Lowering an entry is a weakening of the checks. The spec check reports it as
 [`coverage-lowered`](spec_check.md#coverage-lowered), so it has to be declared
-in the spec-change record, in a pull request that changes no code.
+in the spec-change record, in a pull request that changes no code unless
+[`with-code`](spec_check.md#let-an-item-come-with-code) names the kind.
 
 ## Configure it
 
