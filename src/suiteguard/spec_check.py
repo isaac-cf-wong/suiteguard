@@ -190,6 +190,8 @@ class _Function:
 
     def __init__(self) -> None:
         self.asserts = 0
+        #: How many of them test equality or a given exception: see _TestScan._tests_equality.
+        self.exact = 0
         self.cases = 0
         self.skips = 0
         #: Per tolerance name, ``(where, value)`` in source order. ``where`` identifies the call the
@@ -1451,9 +1453,51 @@ _EQUALITY_ASSERTS = frozenset(
     }
 )
 
+#: The helpers above that hold for more than (near) equal values.
+_ORDER_ASSERTS = frozenset({"assertLessEqual", "assertGreaterEqual"})
+
+#: Functions an ``assert`` statement calls to compare for (near) equality: numpy's, pandas' and math's.
+_EQUALITY_FUNCTIONS = frozenset({"allclose", "isclose", "array_equal", "array_equiv", "equals"})
+
 #: The names these helpers give their first and second argument.
 _FIRST_ARGUMENT = ("expr", "expr1", "first", "actual", "x", "a", "seq1", "list1", "tuple1", "set1", "d1", "left", "val")
 _SECOND_ARGUMENT = ("expr2", "second", "desired", "y", "b", "seq2", "list2", "tuple2", "set2", "d2", "right")
+
+
+def _constantly(test: ast.expr, *, true: bool) -> bool:
+    """Whether the condition of an ``if`` or a loop is certainly true (or false).
+
+    A comparison never is, not even ``x == x``, which NaN fails: what it guards may run, and must
+    not be left out of the scan.
+    """
+    return not any(isinstance(node, ast.Compare) for node in ast.walk(test)) and _always(test, true=true)
+
+
+def _reached(body: list[ast.stmt]) -> list[ast.stmt]:
+    """The statements of a block up to and including the first that certainly leaves it."""
+    for position, statement in enumerate(body, 1):
+        if _leaves(statement):
+            return body[:position]
+    return body
+
+
+def _leaves(statement: ast.stmt) -> bool:
+    """Whether nothing after *statement* in its block runs: a jump, or an ``if`` that always makes one."""
+    if isinstance(statement, ast.If):
+        return all(any(_leaves(inner) for inner in branch) for branch in _branches(statement))
+    return isinstance(statement, ast.Return | ast.Raise | ast.Continue | ast.Break)
+
+
+def _branches(node: ast.If | ast.While | ast.For | ast.AsyncFor) -> list[list[ast.stmt]]:
+    """The blocks of an ``if`` or a loop that may run, given a condition or iterable that is constant."""
+    if isinstance(node, ast.If | ast.While):
+        if _constantly(node.test, true=False):
+            return [node.orelse]
+        if isinstance(node, ast.If) and _constantly(node.test, true=True):
+            return [node.body]
+    elif isinstance(node.iter, ast.List | ast.Tuple | ast.Set | ast.Dict) and _constantly(node.iter, true=False):
+        return [node.orelse]
+    return [node.body, node.orelse]
 
 
 def _argument(node: ast.Call, position: int, names: tuple[str, ...]) -> ast.expr | None:
@@ -1614,7 +1658,11 @@ def _children_except(node: ast.AST, visited: list[ast.AST]) -> list[ast.AST]:
 
 
 class _TestScan(ast.NodeVisitor):
-    """Collect, per function, its assertions, parametrize cases, skips and tolerances."""
+    """Collect, per function, its assertions, parametrize cases, skips and tolerances.
+
+    Statements that certainly never run are left out, so a test moved under ``if False:`` is gone and
+    an assertion after a ``return`` is removed.
+    """
 
     def __init__(
         self,
@@ -1642,6 +1690,18 @@ class _TestScan(ast.NodeVisitor):
         # What each name the module binds at its top level may stand for: see _top_level_names.
         self._top_names = _top_level_names(self._raising.module)
         self._global = set(_declared_global(_run_on_import(self._raising.module)))
+
+    def generic_visit(self, node: ast.AST) -> None:
+        blocks = _branches(node) if isinstance(node, ast.If | ast.While | ast.For | ast.AsyncFor) else None
+        for _, value in ast.iter_fields(node):
+            if isinstance(value, list) and value and isinstance(value[0], ast.stmt):
+                if blocks is None or any(value is block for block in blocks):
+                    for statement in _reached(value):
+                        self.visit(statement)
+            else:
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        self.visit(child)
 
     def _resolve(self, node: ast.AST) -> list[list[str]]:
         """Every dotted name *node* may stand for.
@@ -1806,9 +1866,23 @@ class _TestScan(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._enter(node)
 
+    def _tests_equality(self, condition: ast.expr) -> bool:
+        """Whether a part of an ``assert``'s condition tests equality or identity.
+
+        That is ``==``, ``is``, or a call of one of _EQUALITY_FUNCTIONS, whatever it was imported as.
+        """
+        return any(
+            (isinstance(node, ast.Compare) and any(isinstance(op, ast.Eq | ast.Is) for op in node.ops))
+            or (
+                isinstance(node, ast.Call) and any(name[-1] in _EQUALITY_FUNCTIONS for name in self._resolve(node.func))
+            )
+            for node in ast.walk(condition)
+        )
+
     def visit_Assert(self, node: ast.Assert) -> None:
         if self._stack and not _always(node.test, true=True):
             self._current().asserts += 1
+            self._current().exact += self._tests_equality(node.test)
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -1835,11 +1909,17 @@ class _TestScan(ast.NodeVisitor):
         if self._stack or id(node) in self._mappings:
             function = self._current()
             names = self._resolve(node.func)
-            if self._raising.called(node.func, tuple(self._scopes)) or (
+            raising = self._raising.called(node.func, tuple(self._scopes))
+            if raising or (
                 any(name[-1].startswith("assert") for name in names)
                 and not any(_vacuous_call(name, node) for name in self._judged(node.func, names))
             ):
                 function.asserts += 1
+                function.exact += raising or any(
+                    name[-1] in _EQUALITY_ASSERTS - _ORDER_ASSERTS
+                    or name[-1].startswith(("assertRaises", "assertWarns"))
+                    for name in names
+                )
             tolerances = [k for k in node.keywords if k.arg in _TOLERANCE_KEYWORDS]
             bare = ast.Call(node.func, node.args, [k for k in node.keywords if k not in tolerances])
             function.record(
@@ -2152,6 +2232,8 @@ def _compare_function(where: str, before: _Function, after: _Function | None) ->
     items = set()
     if after.asserts < before.asserts:
         items.add(f"assert-removed: {where}")
+    elif after.exact < before.exact:
+        items.add(f"assert-weakened: {where}")
     if after.cases < before.cases:
         items.add(f"cases-removed: {where}")
     if after.skips > before.skips:

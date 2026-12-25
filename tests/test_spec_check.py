@@ -202,6 +202,151 @@ def test_an_assertion_replaced_by_one_that_cannot_fail_is_an_item(
     assert _items(trees) == [f"assert-removed: tests/test_grid.py::{where}"]
 
 
+COMPARED = """\
+import unittest
+
+import numpy as np
+import pytest
+
+
+def compute():
+    return 1
+
+
+class TestCompute(unittest.TestCase):
+    def test_compute(self):
+        a = compute()
+        {}
+"""
+
+
+def _rewritten(trees: tuple[Path, Path], old: str, new: str) -> list[str]:
+    """The items of a pull request that rewrites the statement *old* of a test to *new*."""
+    for root, statement in zip(trees, (old, new), strict=True):
+        _write(root, "tests/test_compute.py", COMPARED.format(statement))
+    return _items(trees)
+
+
+WEAKENED = "assert-weakened: tests/test_compute.py::TestCompute.test_compute"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("assert a == 1", "assert a is not None"),
+        ("assert a == 1", "assert a > 1"),
+        ("assert a == 1", "assert a != 1"),
+        ("assert a is None", "assert a"),
+        ("assert np.allclose(a, 1)", "assert np.isfinite(a)"),
+        ("np.testing.assert_allclose(a, 1)", "np.testing.assert_array_less(a, 1)"),
+        ("self.assertEqual(a, 1)", "self.assertLessEqual(a, 1)"),
+        ("self.assertRaises(ValueError, compute)", "self.assertTrue(a)"),
+        ("with pytest.raises(ValueError): compute()", "assert a"),
+        ("assert a == 1", "assert a; assert a > 0"),
+    ],
+)
+def test_an_equality_rewritten_to_a_weaker_assertion_is_an_item(trees: tuple[Path, Path], old: str, new: str) -> None:
+    """A test that keeps its number of assertions but tests equality less often is an item."""
+    assert _rewritten(trees, old, new) == [WEAKENED]
+    assert _rewritten(trees, new, old) == ([] if ";" not in new else [WEAKENED.replace("weakened", "removed")])
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("assert a == 1", "assert a == 2"),
+        ("assert a == True", "assert a is True"),
+        ("assert a == 1", "np.testing.assert_allclose(a, 1)"),
+        ("assert a == 1", "self.assertEqual(a, 1)"),
+        ("assert a == 1", "assert a > 0 and a == 1"),
+        ("assert a > 1", "assert a < 1"),
+        ("with pytest.raises(ValueError): compute()", "with pytest.raises(TypeError): compute()"),
+        # Limits the reference page names: what is compared, and an equality added beside it.
+        ("assert a == 1", "assert np.shape(a) == np.shape(1)"),
+        ("assert a == 1", "assert a; assert 1 == compute()"),
+    ],
+)
+def test_an_assertion_that_still_tests_equality_is_not_an_item(trees: tuple[Path, Path], old: str, new: str) -> None:
+    """Rewriting an equality as another, or an assertion that was none, is not an item."""
+    assert _rewritten(trees, old, new) == []
+
+
+def test_a_removed_assertion_is_reported_once(trees: tuple[Path, Path]) -> None:
+    """A test that loses an equality and an assertion has the one item for the removal."""
+    assert _rewritten(trees, "assert a == 1; assert a", "assert a") == [WEAKENED.replace("weakened", "removed")]
+
+
+def _indented(text: str) -> str:
+    return "".join(f"    {line}" if line.strip() else line for line in text.splitlines(keepends=True))
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["if False:", "if 0:", "if None:", "if not True:", "while False:", "for _ in ():", "if True:\n    pass\nelse:"],
+)
+def test_a_test_moved_where_nothing_runs_is_an_item(trees: tuple[Path, Path], header: str) -> None:
+    """A test whose definition never runs is gone, and so are assertions that never run."""
+    text = TEST_FILE[TEST_FILE.index("@pytest") : TEST_FILE.index("class TestSplit")]
+    _edit(trees, "tests/test_grid.py", text, f"{header}\n{_indented(text)}")
+    assert _items(trees) == ["test-removed: tests/test_grid.py::test_grid"]
+    body = text[text.index("    assert n > 0") :]
+    _write(trees[1], "tests/test_grid.py", TEST_FILE)
+    _edit(trees, "tests/test_grid.py", body, f"{_indented(header)}\n{_indented(body)}")
+    assert _items(trees) == ["assert-removed: tests/test_grid.py::test_grid"]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "return",
+        "raise ValueError",
+        "if True:\n        return",
+        "if n:\n        return\n    else:\n        raise ValueError",
+    ],
+)
+def test_an_assertion_after_the_test_has_ended_is_an_item(trees: tuple[Path, Path], statement: str) -> None:
+    """Assertions after a jump, or after an ``if`` that always makes one, are gone."""
+    _edit(trees, "tests/test_grid.py", "    assert n > 0\n", f"    {statement}\n    assert n > 0\n")
+    assert _items(trees) == ["assert-removed: tests/test_grid.py::test_grid"]
+
+
+@pytest.mark.parametrize("jump", ["continue", "break"])
+def test_an_assertion_after_a_jump_in_a_loop_is_an_item(trees: tuple[Path, Path], jump: str) -> None:
+    """Only the rest of the loop's block is gone, not what follows the loop."""
+    loop = "for _ in range(2):\n            {}assert a"
+    assert _rewritten(trees, loop.format(""), loop.format(f"{jump}; ")) == [WEAKENED.replace("weakened", "removed")]
+    kept = "\n        assert a > 0"
+    assert _rewritten(trees, f"{loop.format('')[:-8]}pass{kept}", f"{loop.format('')[:-8]}{jump}{kept}") == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "    if n:\n        assert n > 0\n",
+        "    if True:\n        assert n > 0\n",
+        "    if False:\n        pass\n    else:\n        assert n > 0\n",
+        "    if n > 5:\n        return\n    assert n > 0\n",
+        "    for _ in (1,):\n        assert n > 0\n",
+        "    for _ in ():\n        pass\n    else:\n        assert n > 0\n",
+        "    if 1 == 2:\n        assert n > 0\n",
+    ],
+)
+def test_an_assertion_that_may_run_still_counts(trees: tuple[Path, Path], new: str) -> None:
+    """A branch is left out only where its condition is constant, which no comparison is taken to be."""
+    _edit(trees, "tests/test_grid.py", "    assert n > 0\n", new)
+    assert _items(trees) == []
+
+
+@pytest.mark.parametrize(
+    "skip",
+    ["if n == n:\n        pass\n    else:\n        pytest.skip()", "if not n == n:\n        pytest.skip()"],
+)
+def test_a_skip_that_a_comparison_with_itself_guards_is_an_item(trees: tuple[Path, Path], skip: str) -> None:
+    """NaN is not equal to itself, so the skip may run."""
+    _edit(trees, "tests/test_grid.py", "    assert n > 0\n", f"    {skip}\n    assert n > 0\n")
+    assert _items(trees) == ["skip-added: tests/test_grid.py::test_grid"]
+
+
 @pytest.mark.parametrize(
     "new",
     [
