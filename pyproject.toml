@@ -32,7 +32,7 @@ dev = [
   "pytest>=9.2.0",
   "mutmut>=3.10.0",
   "zizmor>=1.33.1",
-  "pytest-xdist>=3.8.0",
+  "pytest-xdist>=3.9.0",
 ]
 docs = ["zensical>=0.1.7", "mkdocstrings-python>=2.0.12"]
 build = ["hatch>=1.18.2"]
