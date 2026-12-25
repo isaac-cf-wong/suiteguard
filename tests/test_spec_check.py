@@ -4076,6 +4076,58 @@ def test_naming_pyproject_toml_does_not_cover_its_tables(
         assert error.endswith(f"not allowed with code: {table}\n") == bool(expected)
 
 
+@pytest.mark.parametrize("name", ["pyproject.toml [notes].txt", "pyproject.toml [tool.ruff] extra", "a: b.txt"])
+def test_a_named_file_with_an_odd_name_is_covered(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """Only a name that is a table's item to the letter is taken for the table."""
+    _with_code(trees, "*[: ]*", files=("*[: ]*",))
+    _write(trees[0], name, "")
+    _write(trees[1], name, "changed")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    assert _verdict(trees, capsys, f"setting-changed: {name}") == (0, "")
+
+
+@pytest.mark.parametrize(("own", "expected"), [("coverage]\nfloor = 1.0", 1), ("other]\nfloor = 1.0", 0)])
+@pytest.mark.parametrize(("entry", "settings"), [("pyproject.toml", []), ("setting-changed", ["tool.suiteguard"])])
+def test_adding_settings_of_suiteguard_never_comes_with_code(  # noqa: PLR0913, PLR0917 - the cases are the point
+    trees: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+    settings: list[str],
+    own: str,
+    expected: int,
+) -> None:
+    """A table that the base branch lacks is no item by itself, but the file or the table around it may be."""
+    files = ("pyproject.toml",) if entry == "pyproject.toml" else ()
+    _with_code(trees, entry, files=files)
+    for root in trees:
+        text = (root / "pyproject.toml").read_text()
+        text = text.replace("[tool.suiteguard.spec]\n", f"[tool.suiteguard.spec]\nsettings = {json.dumps(settings)}\n")
+        (root / "pyproject.toml").write_text(text)
+    with (trees[1] / "pyproject.toml").open("a") as file:
+        file.write(f"\n[tool.suiteguard.{own}\n")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    item = "setting-changed: pyproject.toml" + (" [tool.suiteguard]" if settings else "")
+    assert _verdict(trees, capsys, item)[0] == expected
+
+
+def test_a_check_script_among_the_workflows_never_comes_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whatever the kind of the item."""
+    _with_code(trees, "checker-changed")
+    script = ".github/workflows/check.py"
+    for root, text in zip(trees, ("A = 1\n", "A = 2\n"), strict=True):
+        _write(root, script, text)
+        settings = (root / "pyproject.toml").read_text()
+        (root / "pyproject.toml").write_text(settings.replace('"scripts/spec_check.py"', f'"{script}"'))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    status, error = _verdict(trees, capsys, f"checker-changed: {script}")
+    assert status == 1
+    assert "must not also change code" in error
+
+
 def test_with_code_is_read_from_the_base_branch_and_a_change_of_it_stands_alone(
     trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

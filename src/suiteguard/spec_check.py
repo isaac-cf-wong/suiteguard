@@ -2917,20 +2917,27 @@ def items_with_code(base: Path, head: Path, items: list[str], config: dict) -> s
     """The *items* that ``with-code`` lets a pull request declare together with code changes.
 
     An entry names a kind, or an entry of ``files`` and so the ``setting-changed: <file>`` items of the
-    files it matches on either side. suiteguard's own settings and the workflows are never among them,
-    since they decide how later pull requests are judged. That holds for every workflow, as one that runs
-    suiteguard cannot be told from the others for certain.
+    files it matches on either side. Never among them, since they decide how later pull requests are
+    judged: the items of files in the workflow directory, whichever workflow runs suiteguard, and those of
+    ``pyproject.toml`` when suiteguard's own settings in it change, tables that are added included.
     """
     kinds, patterns = KINDS & set(config["with-code"]), set(config["with-code"]) & set(config["files"])
     files = {
         path.relative_to(root).as_posix() for root in (base, head) for entry in patterns for path in root.glob(entry)
     }
-    # A file may be named like a table of pyproject.toml, "pyproject.toml [tool.ruff]": it does not cover it.
-    named = {f"setting-changed: {file}" for file in files if not file.startswith("pyproject.toml [")}
-    never = tuple(f"setting-changed: pyproject.toml [{table}]" for table in _OWN_SETTINGS)
-    never += (f"setting-changed: {PurePosixPath(_WORKFLOWS).parent}/",)
-    return {item for item in items if item in named or item.partition(": ")[0] in kinds} - {
-        item for item in items if item.startswith(never)
+    # A file named exactly like one of these items does not cover it.
+    tables = {f"setting-changed: pyproject.toml [{table}]" for table in (*config["settings"], *_OWN_SETTINGS)}
+    named = {f"setting-changed: {file}" for file in files} - tables
+    before, after = read_toml(base / "pyproject.toml"), read_toml(head / "pyproject.toml")
+    never = set()
+    if any(_lookup(before, table) != _lookup(after, table) for table in _OWN_SETTINGS):
+        never = {"setting-changed: pyproject.toml", *tables}
+    workflows = f"{PurePosixPath(_WORKFLOWS).parent}/"
+    return {
+        item
+        for item in items
+        for kind, _, place in [item.partition(": ")]
+        if (kind in kinds or item in named) and item not in never and not place.startswith(workflows)
     }
 
 

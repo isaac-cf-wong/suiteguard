@@ -80,7 +80,7 @@ An entry is one of:
   `setting-changed: <file>` of each file it matches, before or after the change.
   The tables of `pyproject.toml` are items of their own
   (`setting-changed: pyproject.toml [<table>]`), which only the kind
-  `setting-changed` covers.
+  `setting-changed` covers, even where a file is named exactly like one.
 
 Any other entry ends the check with an error. The items still have to be
 declared, and one item that is not covered is enough to forbid code changes in
@@ -94,8 +94,11 @@ result is noticed: `test-removed`, `assert-removed`, `assert-weakened`,
 `raises-replaced`, `cases-removed` and `tolerance-loosened`.
 
 Two things are never covered, whatever `with-code` names, since they decide how
-later pull requests are judged: the settings of suiteguard itself, and the files
-in `.github/workflows`.
+later pull requests are judged:
+
+- the items of files in `.github/workflows`;
+- the `setting-changed` items of the top-level `pyproject.toml`, in a pull
+  request that changes the settings of suiteguard itself.
 
 ## Configure it
 
