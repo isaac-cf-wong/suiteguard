@@ -159,11 +159,12 @@ def load_config(pyproject: dict) -> dict:
     return config
 
 
-#: A word in a ``-m`` expression: one of the grammar, or a name (the group) with the arguments pytest
-#: lets follow it.
-_MARK_WORD = re.compile(
-    r"""(?:and|or|not)(?![\w:+.\[\]\\/-])
-    | ([\w:+.\[\]\\/-]+) (?:\( (?: "[^"]*" | '[^']*' | [^()"'] )* \))?""",
+#: What a ``-m`` expression is made of: words of its grammar, names with the arguments pytest lets
+#: follow them, and brackets. Spaces and tabs may stand between any of them, or nothing.
+_MARK_TOKEN = re.compile(
+    r"""(?P<grammar> (?:and|or|not)(?![\w:+.\[\]\\/-]))
+    | (?P<name> [\w:+.\[\]\\/-]+) (?:\s* \( (?: "[^"]*" | '[^']*' | [^()"'] )* \))?
+    | (?P<bracket> [()])""",
     re.VERBOSE,
 )
 
@@ -182,26 +183,29 @@ def left_out_marks(pyproject: dict) -> frozenset[str]:
         arguments += shlex.split(value) if isinstance(value, str) else map(str, value or [])
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     parser.add_argument("-m", default="")
-    names: list[str] = []
-
-    def placeholder(match: re.Match[str]) -> str:
-        if match[1] is None:
-            return match[0]
-        names.append(match[1])
-        return f"_{len(names) - 1}"
-
-    def under_not(node: ast.AST, *, negated: bool) -> set[str]:
-        if isinstance(node, ast.Name):
-            return {names[int(node.id[1:])]} if negated else set()
-        negated ^= isinstance(node, ast.UnaryOp)
-        return {name for child in ast.iter_child_nodes(node) for name in under_not(child, negated=negated)}
-
     try:
         expression = parser.parse_known_args(arguments)[0].m
-        tree = ast.parse(_MARK_WORD.sub(placeholder, expression).strip() or "_", mode="eval") if expression else None
-    except (argparse.ArgumentError, SyntaxError) as exc:
+    except argparse.ArgumentError as exc:
         raise UsageError(f"cannot read the -m expression in pytest's settings: {exc}") from exc
-    return frozenset(under_not(tree, negated=False)) if tree else frozenset()
+    names: set[str] = set()
+    # Whether each open bracket is under an odd number of ``not``, and what comes next in the last.
+    brackets, negated = [False], False
+    for token in _MARK_TOKEN.finditer(expression):
+        if token["name"]:
+            names |= {token["name"]} if negated else set()
+        elif token[0] == "not":
+            negated = not negated
+        elif token[0] == "(":
+            brackets.append(negated)
+        else:  # ``and``, ``or`` or a closing bracket: back to the bracket they stand in
+            if token[0] == ")":
+                brackets.pop()
+            if not brackets:
+                break
+            negated = brackets[-1]
+    if len(brackets) != 1:
+        raise UsageError(f"cannot read the -m expression in pytest's settings: unbalanced brackets in {expression!r}")
+    return frozenset(names)
 
 
 def _lookup(document: dict, dotted: str) -> object:

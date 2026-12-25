@@ -220,29 +220,42 @@ def test_the_marks_left_out_are_those_under_a_not(addopts: str, marks: set[str])
         assert spec_check.left_out_marks(tomllib.loads(f"[{table}]\naddopts = {addopts}\n")) == marks
 
 
-def _expressions(names: list[str], layout: str) -> list[str]:
+def _expressions(names: list[str]) -> list[str]:
     """Every ``-m`` expression with each of *names* once, in this order, and any part of it negated."""
     if len(names) == 1:
-        return [names[0], f"not {names[0]}", f"not({names[0]})"]
+        return [names[0], f"not {names[0]}", f"not ({names[0]})", f"not not {names[0]}"]
     return [
-        f"{negation}({layout.format(left=left, operator=operator, right=right)})"
+        layout.format(left=left, operator=operator, right=right)
         for split in range(1, len(names))
-        for left in _expressions(names[:split], layout)
-        for right in _expressions(names[split:], layout)
+        for left in _expressions(names[:split])
+        for right in _expressions(names[split:])
         for operator in ("and", "or")
-        for negation in ("", "not ", "not")
+        for layout in ("{left} {operator} {right}", "({left} {operator} {right})", "not ({left} {operator} {right})")
     ]
 
 
-@pytest.mark.parametrize("layout", ["{left} {operator} {right}", "({left}){operator}({right})"], ids=["loose", "tight"])
-@pytest.mark.parametrize("names", [["slow"], ["slow", "gpu"], ["not_slow", "or.x-y", "gpu(n=1, s='a)b')"]], ids=len)
+#: How the brackets of an expression are spaced: as written, with nothing around them, and with
+#: spaces and tabs on both sides, before a mark's arguments too.
+_SPACINGS = {
+    "as-written": lambda expression: expression,
+    "tight": lambda expression: re.sub(r"\s*([()])\s*", r"\1", expression),
+    "wide": lambda expression: re.sub(r"([()])", " \t\\1\t ", expression),
+}
+
+
+@pytest.mark.parametrize("spacing", _SPACINGS)
+@pytest.mark.parametrize(
+    "names",
+    [["slow"], ["slow(a=1)", "gpu"], ["not_slow(a=None, b='not x\ny')", "or.x-y", "gpu(n=-1, s='a)b')"]],
+    ids=len,
+)
 def test_the_marks_left_out_are_those_that_can_take_a_test_out_by_pytests_own_reading(
-    names: list[str], layout: str
+    names: list[str], spacing: str
 ) -> None:
     """A mark is left out if there is a set of other marks with which a test runs without it and not with it."""
     marks = [name.partition("(")[0] for name in names]
     subsets = [{mark for bit, mark in enumerate(marks) if number >> bit & 1} for number in range(2 ** len(marks))]
-    for expression in _expressions(names, layout):
+    for expression in map(_SPACINGS[spacing], _expressions(names)):
         compiled = Expression.compile(expression)
         runs = {frozenset(have): compiled.evaluate(lambda name, have=have, **_: name in have) for have in subsets}
         expected = {mark for mark in marks if any(runs[have - {mark}] and not runs[have | {mark}] for have in runs)}
@@ -257,7 +270,9 @@ def test_a_mark_that_leaves_out_only_with_another_is_an_item(trees: tuple[Path, 
     assert _items_left_out(trees, settings) == ["skip-added: tests/test_grid.py::TestSplit"]
 
 
-@pytest.mark.parametrize("addopts", ['["-m"]', '["-m", "not (slow"]'], ids=["no-value", "malformed"])
+@pytest.mark.parametrize(
+    "addopts", ['["-m"]', '["-m", "not (slow"]', '["-m", "not slow)"]'], ids=["no-value", "open", "closed"]
+)
 def test_an_unreadable_mark_expression_is_an_error(addopts: str) -> None:
     """Pytest refuses it too, so there is no run to compare with."""
     with pytest.raises(spec_check.UsageError, match="-m expression"):
