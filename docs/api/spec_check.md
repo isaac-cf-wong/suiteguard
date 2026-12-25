@@ -289,7 +289,9 @@ A mark that takes a test out of the run counts as a skip too. With
 on a test, its class or its module (`pytestmark`), or on a case
 (`pytest.param(..., marks=...)`). The marks are the names under a `not` in the
 last `-m` of `addopts` followed by the `pytest-args` of
-[`[tool.suiteguard.base-tests]`](base_tests.md#configure-it).
+[`[tool.suiteguard.base-tests]`](base_tests.md#configure-it). With
+`-m "not (slow and gpu)"`, either mark counts, even on a test that lacks the
+other and so still runs.
 
 A skip in a **new test** is not an item, since it takes nothing away. That
 covers:
@@ -319,7 +321,9 @@ cannot hide one.
 **Not seen,** although it takes a test out of the run:
 
 - a mark imported from a module of the project (`from marks import slow`);
-- a mark removed, where the `-m` expression selects by it (`-m unit`).
+- a mark removed, where the `-m` expression selects by it (`-m unit`);
+- a mark, where `-m` is written together with another short option
+  (`-xm "not slow"`).
 
 </details>
 

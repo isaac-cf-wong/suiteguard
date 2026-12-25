@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from _pytest.mark.expression import Expression
 
 from suiteguard import spec_check
 
@@ -217,6 +218,43 @@ def test_the_marks_left_out_are_those_under_a_not(addopts: str, marks: set[str])
     """The last ``-m`` counts, and a double ``not`` cancels out."""
     for table in ("tool.pytest.ini_options", "tool.pytest"):
         assert spec_check.left_out_marks(tomllib.loads(f"[{table}]\naddopts = {addopts}\n")) == marks
+
+
+def _expressions(names: list[str], layout: str) -> list[str]:
+    """Every ``-m`` expression with each of *names* once, in this order, and any part of it negated."""
+    if len(names) == 1:
+        return [names[0], f"not {names[0]}", f"not({names[0]})"]
+    return [
+        f"{negation}({layout.format(left=left, operator=operator, right=right)})"
+        for split in range(1, len(names))
+        for left in _expressions(names[:split], layout)
+        for right in _expressions(names[split:], layout)
+        for operator in ("and", "or")
+        for negation in ("", "not ", "not")
+    ]
+
+
+@pytest.mark.parametrize("layout", ["{left} {operator} {right}", "({left}){operator}({right})"], ids=["loose", "tight"])
+@pytest.mark.parametrize("names", [["slow"], ["slow", "gpu"], ["not_slow", "or.x-y", "gpu(n=1, s='a)b')"]], ids=len)
+def test_the_marks_left_out_are_those_that_can_take_a_test_out_by_pytests_own_reading(
+    names: list[str], layout: str
+) -> None:
+    """A mark is left out if there is a set of other marks with which a test runs without it and not with it."""
+    marks = [name.partition("(")[0] for name in names]
+    subsets = [{mark for bit, mark in enumerate(marks) if number >> bit & 1} for number in range(2 ** len(marks))]
+    for expression in _expressions(names, layout):
+        compiled = Expression.compile(expression)
+        runs = {frozenset(have): compiled.evaluate(lambda name, have=have, **_: name in have) for have in subsets}
+        expected = {mark for mark in marks if any(runs[have - {mark}] and not runs[have | {mark}] for have in runs)}
+        settings = {"tool": {"pytest": {"ini_options": {"addopts": ["-m", expression]}}}}
+        assert spec_check.left_out_marks(settings) == expected, expression
+
+
+def test_a_mark_that_leaves_out_only_with_another_is_an_item(trees: tuple[Path, Path]) -> None:
+    """The test may have the other one from its class or module, so either counts."""
+    _edit(trees, "tests/test_grid.py", "class TestSplit:", "@pytest.mark.slow\nclass TestSplit:")
+    settings = "[tool.pytest.ini_options]\naddopts = \"-m 'not (slow and gpu)'\"\n"
+    assert _items_left_out(trees, settings) == ["skip-added: tests/test_grid.py::TestSplit"]
 
 
 @pytest.mark.parametrize("addopts", ['["-m"]', '["-m", "not (slow"]'], ids=["no-value", "malformed"])

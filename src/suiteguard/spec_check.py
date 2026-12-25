@@ -159,15 +159,21 @@ def load_config(pyproject: dict) -> dict:
     return config
 
 
-#: A name in a ``-m`` expression, with the arguments pytest lets follow it, or a word of the grammar.
-_MARK_NAME = re.compile(r"((?:[\w:+.\[\]\\/-])+)(?:\([^)]*\))?")
+#: A word in a ``-m`` expression: one of the grammar, or a name (the group) with the arguments pytest
+#: lets follow it.
+_MARK_WORD = re.compile(
+    r"""(?:and|or|not)(?![\w:+.\[\]\\/-])
+    | ([\w:+.\[\]\\/-]+) (?:\( (?: "[^"]*" | '[^']*' | [^()"'] )* \))?""",
+    re.VERBOSE,
+)
 
 
 def left_out_marks(pyproject: dict) -> frozenset[str]:
     """The marks that take a test out of the run, by the ``-m`` expression of pytest's settings.
 
     That is each name under an odd number of ``not``, so ``slow`` and ``gpu`` in
-    ``not slow and not (gpu or cloud)``. The arguments are read in the order pytest gets them,
+    ``not slow and not (gpu or cloud)``. In ``not (slow and gpu)`` both are, since either one takes
+    out a test that has the other. The arguments are read in the order pytest gets them,
     ``addopts`` first and suiteguard's own ``pytest-args`` after it, and the last ``-m`` counts.
     """
     settings = _lookup(pyproject, "tool.pytest.ini_options") or _lookup(pyproject, "tool.pytest") or {}
@@ -179,7 +185,7 @@ def left_out_marks(pyproject: dict) -> frozenset[str]:
     names: list[str] = []
 
     def placeholder(match: re.Match[str]) -> str:
-        if match[1] in {"and", "or", "not"}:
+        if match[1] is None:
             return match[0]
         names.append(match[1])
         return f"_{len(names) - 1}"
@@ -192,7 +198,7 @@ def left_out_marks(pyproject: dict) -> frozenset[str]:
 
     try:
         expression = parser.parse_known_args(arguments)[0].m
-        tree = ast.parse(_MARK_NAME.sub(placeholder, expression).strip() or "_", mode="eval") if expression else None
+        tree = ast.parse(_MARK_WORD.sub(placeholder, expression).strip() or "_", mode="eval") if expression else None
     except (argparse.ArgumentError, SyntaxError) as exc:
         raise UsageError(f"cannot read the -m expression in pytest's settings: {exc}") from exc
     return frozenset(under_not(tree, negated=False)) if tree else frozenset()
