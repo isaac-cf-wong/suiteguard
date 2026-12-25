@@ -17,7 +17,7 @@ from suiteguard import base_tests, coverage_ratchet, spec_check
 from suiteguard.version import __version__
 
 COMMANDS = {
-    "spec": (spec_check.main, "every weakening of the checks is declared, and changes no code with it"),
+    "spec": (spec_check.main, "every weakening of the checks is declared, apart from code changes"),
     "base-tests": (base_tests.main, "the base branch's tests pass against the pull request's code"),
     "coverage": (coverage_ratchet.main, "each source file's coverage equals its committed baseline"),
 }

@@ -1,9 +1,10 @@
-"""Check that a pull request declares every way it weakens the checks, and changes no code with them.
+"""Check that a pull request declares every way it weakens the checks, apart from code changes.
 
 The base branch is compared with the code under test, and each weakening (a removed test or assertion,
 an added skip, a raised tolerance, a relaxed setting, ...) is an item, for example ``assert-removed:
 tests/test_grid.py::test_split``. An item must be declared in the spec-change record, in a pull request
-that changes no code unless the ``with-code`` setting names the item. Files are only read: nothing from either checkout is imported or run.
+that changes no code unless the ``with-code`` setting names the item. Files are only read: nothing from
+either checkout is imported or run.
 
 docs/api/spec_check.md says what each kind of item covers, what is not seen, and how to configure the
 check. Keep it in step with this module. It is published at
@@ -2508,8 +2509,7 @@ def _replacement_items(base: Path, head: Path, tests: list[str]) -> set[str]:
     replacement puts in place, and when it runs, may be set in any of them. A module removed counts
     as changed. A module is matched by its file name (a package by its directory), so two of the
     same name are not told apart: that can only report more. Modules under the source directories
-    are not followed: an item must be declared in a pull request that changes no code, which a
-    change there could never be.
+    are not followed.
     """
     head_files = _python_files(head, tests) | _conftest_files(head, tests)
     base_files = _python_files(base, tests) | _conftest_files(base, tests)
@@ -2698,11 +2698,6 @@ def _config_file_items(base: Path, head: Path, config: dict) -> set[str]:
     }
 
 
-def _own_workflows(base: Path) -> set[Path]:
-    """The workflows of the base branch that run suiteguard's own action."""
-    return {path for path in base.glob(_WORKFLOWS) if _OWN_ACTION.search(path.read_text())}
-
-
 def _setting_items(base: Path, head: Path, config: dict) -> set[str]:
     items = set()
     base_pyproject, head_pyproject = read_toml(base / "pyproject.toml"), read_toml(head / "pyproject.toml")
@@ -2710,7 +2705,8 @@ def _setting_items(base: Path, head: Path, config: dict) -> set[str]:
         before = _lookup(base_pyproject, table)
         if before is not None and _lookup(head_pyproject, table) != before:
             items.add(f"setting-changed: pyproject.toml [{table}]")
-    watched = {path for pattern in config["files"] for path in base.glob(pattern)} | _own_workflows(base)
+    watched = {path for pattern in config["files"] for path in base.glob(pattern)}
+    watched |= {path for path in base.glob(_WORKFLOWS) if _OWN_ACTION.search(path.read_text())}
     for base_path in sorted(watched):
         label = base_path.relative_to(base).as_posix()
         head_path = head / label
@@ -2917,18 +2913,22 @@ def find_items(base: Path, head: Path, config: dict) -> list[str]:
     return sorted(items)
 
 
-def items_with_code(base: Path, items: list[str], config: dict) -> set[str]:
+def items_with_code(base: Path, head: Path, items: list[str], config: dict) -> set[str]:
     """The *items* that ``with-code`` lets a pull request declare together with code changes.
 
-    An entry names a kind, or an entry of ``files`` and so the ``setting-changed`` items of the files
-    it matches. suiteguard's own settings and the workflows that run it are never among them, since
-    they decide how later pull requests are judged.
+    An entry names a kind, or an entry of ``files`` and so the ``setting-changed: <file>`` items of the
+    files it matches on either side. suiteguard's own settings and the workflows that name it are never
+    among them, since they decide how later pull requests are judged. Any mention counts, before or after
+    the change: YAML can write the step that runs the action in more ways than a pattern would find.
     """
     entries = config["with-code"]
-    files = {path for entry in entries if entry in config["files"] for path in base.glob(entry)}
-    named = {f"setting-changed: {path.relative_to(base).as_posix()}" for path in files}
-    own = {f"setting-changed: pyproject.toml [{table}]" for table in _OWN_SETTINGS}
-    own |= {f"setting-changed: {path.relative_to(base).as_posix()}" for path in _own_workflows(base)}
+    named, own = set(), {f"setting-changed: pyproject.toml [{table}]" for table in _OWN_SETTINGS}
+    for root in (base, head):
+        for entry in set(entries) & set(config["files"]):
+            named |= {f"setting-changed: {path.relative_to(root).as_posix()}" for path in root.glob(entry)}
+        for path in root.glob(_WORKFLOWS):
+            if path.is_file() and "suiteguard" in path.read_text(encoding="utf-8", errors="replace").lower():
+                own.add(f"setting-changed: {path.relative_to(root).as_posix()}")
     return {item for item in items if item in named or item.partition(": ")[0] in entries} - own
 
 
@@ -3039,7 +3039,7 @@ def run(base: Path, head: Path) -> int:
     items = find_items(base, head, config)
     changed = code_changes(base, head, config["src"])
     record = config["record"]
-    with_code = items_with_code(base, items, config)
+    with_code = items_with_code(base, head, items, config)
     problems = judge(items, changed, read_record(base / record), read_record(head / record), with_code)
     for item in items:
         print(f"item: {item}")

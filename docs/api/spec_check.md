@@ -76,8 +76,11 @@ An entry is one of:
 
 - **a kind of item**, such as `suppression-added`. It covers every item of that
   kind;
-- **an entry of `files`**, written exactly as it is there. It covers
-  `setting-changed` for the files it matches.
+- **an entry of `files`**, written exactly as it is there. It covers the item
+  `setting-changed: <file>` of each file it matches, before or after the change.
+  The tables of `pyproject.toml` are items of their own
+  (`setting-changed: pyproject.toml [<table>]`), which only the kind
+  `setting-changed` covers.
 
 Any other entry ends the check with an error. The items still have to be
 declared, and one item that is not covered is enough to forbid code changes in
@@ -90,8 +93,11 @@ than `setting-changed`, and leave out the kinds that decide whether a wrong
 result is noticed: `test-removed`, `assert-removed`, `assert-weakened`,
 `raises-replaced`, `cases-removed` and `tolerance-loosened`.
 
-The settings of suiteguard itself and the workflows that run it are never
-covered, since they decide how later pull requests are judged.
+Two things are never covered, since they decide how later pull requests are
+judged: the settings of suiteguard itself, and a workflow in `.github/workflows`
+whose text names suiteguard, before or after the change. A workflow that runs it
+only through another file, such as an action of the project's own, is not
+recognised.
 
 ## Configure it
 
@@ -302,9 +308,7 @@ package by its directory), which can only report more.
 - a module loaded other than by an import statement or as a `conftest.py`;
 - a value read from a file that is not Python;
 - a replacement made, or a value taken, outside the test directories. A module
-  under the source directories is not followed, since an item must be declared
-  in a pull request that changes no code, unless `with-code` names
-  `raises-replaced`.
+  under the source directories is not followed, whatever `with-code` names.
 
 </details>
 

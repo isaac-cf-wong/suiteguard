@@ -4051,6 +4051,55 @@ def test_suiteguards_own_workflow_never_comes_with_code(
     assert error.endswith(f"not allowed with code: {own}\n")
 
 
+@pytest.mark.parametrize("entry", ["setting-changed", ".github/workflows/*.yml"])
+@pytest.mark.parametrize(
+    "step",
+    [
+        "uses: owner/suiteguard@v1",
+        "uses : owner/suiteguard@v1",
+        '"uses": owner/SuiteGuard@v1',
+        "uses:\n                  owner/suiteguard@v1",
+        "run: uvx suiteguard spec",
+    ],
+)
+@pytest.mark.parametrize("side", [0, 1])
+def test_a_workflow_that_names_suiteguard_on_either_side_never_comes_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str], entry: str, step: str, side: int
+) -> None:
+    """However the step is written, and whether the pull request adds or removes it."""
+    _with_code(trees, entry, files=(".github/workflows/*.yml",))
+    _write(trees[side], ".github/workflows/ci.yml", f"{WORKFLOW}            - {step}\n")
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    item = "setting-changed: .github/workflows/ci.yml"
+    status, error = _verdict(trees, capsys, item)
+    assert status == 1
+    assert error.startswith("error: a change that weakens the checks must not also change code")
+
+
+def test_a_named_configuration_file_may_be_added_with_code(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """It is an item when it is added, so its entry covers it although the base branch does not have it."""
+    _with_code(trees, "ruff.toml", files=("ruff.toml",))
+    _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+    _write(trees[1], "ruff.toml", "line-length = 200\n")
+    assert _verdict(trees, capsys, "setting-changed: ruff.toml") == (0, "")
+
+
+def test_naming_pyproject_toml_does_not_cover_its_tables(
+    trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """They are items of their own, which the kind covers."""
+    table, whole = "setting-changed: pyproject.toml [tool.ruff]", "setting-changed: pyproject.toml"
+    for entry, expected in (("pyproject.toml", 1), ("setting-changed", 0)):
+        _with_code(trees, entry, files=("pyproject.toml",))
+        _edit(trees, "pyproject.toml", "line-length = 120", "line-length = 200")
+        _write(trees[1], "src/pkg/__init__.py", "VALUE = 2\n")
+        status, error = _verdict(trees, capsys, table, whole)
+        assert status == expected
+        assert error.endswith(f"not allowed with code: {table}\n") == bool(expected)
+
+
 def test_with_code_is_read_from_the_base_branch_and_a_change_of_it_stands_alone(
     trees: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
